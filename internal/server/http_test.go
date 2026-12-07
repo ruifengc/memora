@@ -55,11 +55,20 @@ func TestSharedContextQueryAndOriginal(t *testing.T) {
 	if !strings.Contains(contextView, "Prefer small") || !strings.Contains(contextView, "Check FTS5") || strings.Contains(contextView, "Other project") {
 		t.Fatalf("wrong startup context: %s", contextView)
 	}
-	for _, term := range []string{"FTS5", "部署", "全文检"} {
+	for _, term := range []string{"FTS5", "部署", "全文检", "上次部署时全文检索的构建选项怎么查？"} {
 		match := request("POST", "/v1/query", `{"project":"memora","query":"`+term+`"}`, "", 200)
 		if !strings.Contains(match.Body.String(), `"key":"fts"`) || strings.Contains(match.Body.String(), "lowdensity-unique") {
 			t.Fatalf("unexpected query for %s: %s", term, match.Body.String())
 		}
+	}
+	request("PUT", "/v1/projects/memora/memories/calendar", `{"text":"上次部署需要更新日程。"}`, "", 200)
+	question := request("POST", "/v1/query", `{"project":"memora","query":"上次部署时全文检索的构建选项怎么查？","limit":1}`, "", 200)
+	if !strings.Contains(question.Body.String(), `"key":"fts"`) {
+		t.Fatalf("natural query ranked the distractor first: %s", question.Body.String())
+	}
+	wordy := request("POST", "/v1/query", `{"query":"note past plan task work details command answer history latest settings advice FTS5","limit":1}`, "", 200)
+	if !strings.Contains(wordy.Body.String(), `"key":"fts"`) {
+		t.Fatalf("long query ignored its last term: %s", wordy.Body.String())
 	}
 	empty := request("POST", "/v1/query", `{"query":"lowdensity-unique"}`, "", 200)
 	if strings.TrimSpace(empty.Body.String()) != `{"items":[]}` {

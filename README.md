@@ -41,7 +41,7 @@ curl -sS 'http://127.0.0.1:8787/v1/context?project=memora'
 
 The key and project are stable identifiers chosen by the integration. Use the same project ID in each agent. Write operations accept the returned ETag as `If-Match`, or `If-None-Match: *` to create only. A stale condition returns `412`. Memory writes replace the whole record, including the optional original.
 
-Search indexes titles and distilled text. It accepts literal terms and supports short Chinese text. Originals stay outside search and startup context. See [OpenAPI](openapi.yaml) for the JSON contract.
+Search indexes titles and distilled text. It accepts a keyword or a sentence up to 512 UTF-8 bytes. Sentence search ranks overlapping text and supports Chinese without spaces. Originals stay outside search and startup context. See [OpenAPI](openapi.yaml) for the JSON contract.
 
 ## Optional AI refresh
 

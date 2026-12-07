@@ -135,7 +135,7 @@ paths:
               type: object
               properties:
                 project: {type: string, description: 'Omit for all projects. Use an empty string for global memories.'}
-                query: {type: string, description: 'Literal terms. Omit to browse recent memories.'}
+                query: {type: string, description: 'Keywords or a sentence up to 512 UTF-8 bytes. Omit to browse recent memories.'}
                 limit: {type: integer, minimum: 1, maximum: 50, default: 10}
       responses:
         '200':
