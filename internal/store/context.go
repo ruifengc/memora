@@ -28,6 +28,18 @@ func (s *Store) Startup(ctx context.Context, project string) (StartupContext, er
 			return StartupContext{}, err
 		}
 	}
+	scopes := []string{""}
+	if project != "" {
+		scopes = append(scopes, project)
+	}
+	for _, scope := range scopes {
+		topics, err := listTopics(ctx, tx, scope, 4)
+		if err != nil {
+			return StartupContext{}, err
+		}
+		result.Topics = append(result.Topics, topics...)
+	}
+	result.Markdown = startupMarkdown(result)
 	return result, tx.Commit()
 }
 
@@ -105,9 +117,9 @@ func (s *Store) PutContext(ctx context.Context, project string, input WriteConte
 	if err != nil {
 		return Context{}, err
 	}
-	// An explicit publication supplies the projection for all work queued
-	// when it commits. Future memory writes schedule a new refresh.
-	if _, err := tx.ExecContext(ctx, "UPDATE refresh SET published=generation,failures=0 WHERE project=?", project); err != nil {
+	// Earlier changes still get categorized, while their summary changes are
+	// covered by this explicit publication.
+	if _, err := tx.ExecContext(ctx, "UPDATE refresh SET manual_generation=generation WHERE project=?", project); err != nil {
 		return Context{}, err
 	}
 	return result, tx.Commit()
@@ -150,104 +162,11 @@ func putContext(ctx context.Context, tx *sql.Tx, scope string, input WriteContex
 	return *result, nil
 }
 
-func queue(ctx context.Context, tx *sql.Tx, project string, now int64) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO refresh(project,generation,due) VALUES (?,1,?)
-		ON CONFLICT(project) DO UPDATE SET generation=generation+1,due=excluded.due,failures=0`,
-		project, now+500)
-	return err
-}
-
-type Refresh struct {
-	Project     string
-	Generation  int64
-	Failures    int
-	BaseVersion string
-	Current     *Context
-	Recent      []Memory
-}
-
-// NextRefresh returns one transactionally consistent view for the worker.
-// Pending work stays in SQLite until publication or an explicit refresh result.
-func (s *Store) NextRefresh(ctx context.Context) (Refresh, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return Refresh{}, err
-	}
-	defer tx.Rollback()
-	var work Refresh
-	err = tx.QueryRowContext(ctx, `SELECT project,generation,failures FROM refresh
-		WHERE generation>published AND due<=? ORDER BY due,project LIMIT 1`, time.Now().UnixMilli()).
-		Scan(&work.Project, &work.Generation, &work.Failures)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Refresh{}, ErrNotFound
-	}
-	if err != nil {
-		return Refresh{}, err
-	}
-	work.Current, work.BaseVersion, err = readContext(ctx, tx, work.Project)
-	if err != nil {
-		return Refresh{}, err
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+memoryColumns+
-		" FROM memories m WHERE project=? ORDER BY updated_at DESC,id DESC LIMIT 24", work.Project)
-	if err != nil {
-		return Refresh{}, err
-	}
-	for rows.Next() {
-		m, err := scanMemory(rows)
-		if err != nil {
-			rows.Close()
-			return Refresh{}, err
-		}
-		work.Recent = append(work.Recent, m)
-	}
-	if err := rows.Err(); err != nil {
-		return Refresh{}, err
-	}
-	return work, tx.Commit()
-}
-
-func (s *Store) FinishRefresh(ctx context.Context, work Refresh, candidate *WriteContext) error {
-	if candidate != nil {
-		if err := validateContext(work.Project, *candidate); err != nil {
-			return err
-		}
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var active bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM refresh WHERE project=?
-		AND generation=? AND published<generation)`, work.Project, work.Generation).Scan(&active); err != nil {
-		return err
-	}
-	if !active {
-		return ErrConflict
-	}
-	_, current, err := readContext(ctx, tx, work.Project)
-	if err != nil {
-		return err
-	}
-	if current != work.BaseVersion {
-		return ErrConflict
-	}
-	if candidate != nil {
-		if _, err := putContext(ctx, tx, work.Project, *candidate); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE refresh SET published=generation,failures=0 WHERE project=?", work.Project); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func (s *Store) DelayRefresh(ctx context.Context, work Refresh) error {
-	delay := min(5*time.Minute, time.Second*(1<<min(work.Failures+1, 9)))
-	_, err := s.db.ExecContext(ctx, `UPDATE refresh SET due=?,failures=failures+1
-		WHERE project=? AND generation=? AND published<generation`,
-		time.Now().Add(delay).UnixMilli(), work.Project, work.Generation)
+func invalidateContext(ctx context.Context, tx *sql.Tx, ref Ref) error {
+	_, err := tx.ExecContext(ctx, `UPDATE contexts SET valid=0,version=lower(hex(randomblob(16)))
+		WHERE project=? AND valid=1 AND EXISTS (
+			SELECT 1 FROM context_refs r JOIN memories m ON m.id=r.memory_id
+			WHERE r.scope=contexts.project AND m.project=? AND m.key=?
+		)`, ref.Project, ref.Project, ref.Key)
 	return err
 }

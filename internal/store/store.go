@@ -69,8 +69,10 @@ type Context struct {
 }
 
 type StartupContext struct {
-	Global  *Context `json:"global,omitempty"`
-	Project *Context `json:"project,omitempty"`
+	Global   *Context    `json:"global,omitempty"`
+	Project  *Context    `json:"project,omitempty"`
+	Topics   []TopicLink `json:"topics,omitempty"`
+	Markdown string      `json:"markdown,omitempty"`
 }
 
 type Condition struct {
@@ -80,6 +82,9 @@ type Condition struct {
 
 //go:embed schema.sql
 var schema string
+
+//go:embed schema_v2.sql
+var schemaV2 string
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	absolute, err := filepath.Abs(path)
@@ -109,8 +114,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err == nil {
 		switch version {
 		case 0:
-			_, err = tx.ExecContext(ctx, schema+"\nPRAGMA user_version=1;")
+			_, err = tx.ExecContext(ctx, schema)
+			if err != nil {
+				break
+			}
+			fallthrough
 		case 1:
+			_, err = tx.ExecContext(ctx, schemaV2+"\nPRAGMA user_version=2;")
+		case 2:
 		default:
 			err = fmt.Errorf("unsupported database schema version %d", version)
 		}
@@ -200,16 +211,16 @@ func (s *Store) PutMemory(ctx context.Context, ref Ref, input WriteMemory, condi
 	}
 	defer tx.Rollback()
 	var current string
-	var identical bool
-	err = tx.QueryRowContext(ctx, `SELECT version, title=? AND text=? AND source=? AND original IS ?
-		FROM memories WHERE project=? AND key=?`, input.Title, input.Text, input.Source, input.Original, ref.Project, ref.Key).Scan(&current, &identical)
+	var sameMemory, sameOriginal bool
+	err = tx.QueryRowContext(ctx, `SELECT version, title=? AND text=? AND source=?, original IS ?
+		FROM memories WHERE project=? AND key=?`, input.Title, input.Text, input.Source, input.Original, ref.Project, ref.Key).Scan(&current, &sameMemory, &sameOriginal)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Memory{}, err
 	}
 	if err := compare(current, condition); err != nil {
 		return Memory{}, err
 	}
-	if !identical {
+	if !sameMemory || !sameOriginal {
 		now := time.Now().UnixMilli()
 		_, err = tx.ExecContext(ctx, `INSERT INTO memories(project,key,title,text,source,original,version,updated_at)
 			VALUES (?,?,?,?,?,?,lower(hex(randomblob(16))),?)
@@ -219,8 +230,16 @@ func (s *Store) PutMemory(ctx context.Context, ref Ref, input WriteMemory, condi
 		if err != nil {
 			return Memory{}, err
 		}
-		if err := queue(ctx, tx, ref.Project, now); err != nil {
+		if err := touchTopics(ctx, tx, ref); err != nil {
 			return Memory{}, err
+		}
+		if !sameMemory {
+			if err := invalidateContext(ctx, tx, ref); err != nil {
+				return Memory{}, err
+			}
+			if err := queue(ctx, tx, ref, false, now); err != nil {
+				return Memory{}, err
+			}
 		}
 	}
 	result, err := getMemory(ctx, tx, ref)
@@ -270,14 +289,17 @@ func (s *Store) DeleteMemory(ctx context.Context, ref Ref, condition Condition) 
 	if version == "" {
 		return nil
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE contexts SET valid=0, version=lower(hex(randomblob(16)))
-		WHERE valid=1 AND project IN (SELECT scope FROM context_refs WHERE memory_id=?)`, id); err != nil {
+	now := time.Now().UnixMilli()
+	if err := invalidateContext(ctx, tx, ref); err != nil {
+		return err
+	}
+	if err := touchTopics(ctx, tx, ref); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM memories WHERE id=?", id); err != nil {
 		return err
 	}
-	if err = queue(ctx, tx, ref.Project, time.Now().UnixMilli()); err != nil {
+	if err = queue(ctx, tx, ref, true, now); err != nil {
 		return err
 	}
 	return tx.Commit()

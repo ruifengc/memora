@@ -30,6 +30,9 @@ func New(db *store.Store, token string, logger *slog.Logger) http.Handler {
 		mux.HandleFunc("GET "+resource, api.getMemory)
 		mux.HandleFunc("DELETE "+resource, api.deleteMemory)
 		mux.HandleFunc("GET "+resource+"/original", api.original)
+		mux.HandleFunc("GET "+prefix+"/topics", api.listTopics)
+		mux.HandleFunc("GET "+prefix+"/topics/{key}", api.getTopic)
+		mux.HandleFunc("PUT "+prefix+"/topics/{key}", api.putTopic)
 	}
 	mux.HandleFunc("POST /v1/query", api.query)
 	mux.HandleFunc("GET /v1/context", api.startup)
@@ -124,6 +127,42 @@ func (a API) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"items": res})
+}
+
+func (a API) listTopics(w http.ResponseWriter, r *http.Request) {
+	topics, err := a.store.ListTopics(r.Context(), r.PathValue("project"))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"items": topics})
+}
+
+func (a API) getTopic(w http.ResponseWriter, r *http.Request) {
+	topic, err := a.store.GetTopic(r.Context(), ref(r), r.URL.Query().Get("after"))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	versioned(w, topic.Version, topic)
+}
+
+func (a API) putTopic(w http.ResponseWriter, r *http.Request) {
+	var input store.WriteTopic
+	if !decode(w, r, 24<<10, &input) {
+		return
+	}
+	match, err := condition(r)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	topic, err := a.store.PutTopic(r.Context(), ref(r), input, match)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	versioned(w, topic.Version, topic)
 }
 
 func (a API) startup(w http.ResponseWriter, r *http.Request) {

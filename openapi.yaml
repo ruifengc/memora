@@ -30,6 +30,10 @@ paths:
                 properties:
                   global: {$ref: '#/components/schemas/Context'}
                   project: {$ref: '#/components/schemas/Context'}
+                  markdown: {type: string, description: Ready-to-inject startup context with topic routes.}
+                  topics:
+                    type: array
+                    items: {$ref: '#/components/schemas/TopicLink'}
         default: {$ref: '#/components/responses/Error'}
   /v1/context/global:
     get:
@@ -124,6 +128,55 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Original'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/topics:
+    get:
+      operationId: listGlobalTopics
+      responses:
+        '200': {$ref: '#/components/responses/TopicList'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/topics:
+    parameters: [{$ref: '#/components/parameters/Project'}]
+    get:
+      operationId: listProjectTopics
+      responses:
+        '200': {$ref: '#/components/responses/TopicList'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/topics/{key}:
+    parameters: [{$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getGlobalTopic
+      parameters: [{$ref: '#/components/parameters/TopicAfter'}]
+      responses:
+        '200': {$ref: '#/components/responses/Topic'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: putGlobalTopic
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/CreateOnly'}
+      requestBody: {$ref: '#/components/requestBodies/Topic'}
+      responses:
+        '200': {$ref: '#/components/responses/Topic'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/topics/{key}:
+    parameters:
+      - {$ref: '#/components/parameters/Project'}
+      - {$ref: '#/components/parameters/Key'}
+    get:
+      operationId: getProjectTopic
+      parameters: [{$ref: '#/components/parameters/TopicAfter'}]
+      responses:
+        '200': {$ref: '#/components/responses/Topic'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: putProjectTopic
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/CreateOnly'}
+      requestBody: {$ref: '#/components/requestBodies/Topic'}
+      responses:
+        '200': {$ref: '#/components/responses/Topic'}
+        default: {$ref: '#/components/responses/Error'}
   /v1/query:
     post:
       operationId: queryMemories
@@ -164,6 +217,11 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/ID'}
+    TopicAfter:
+      name: after
+      in: query
+      schema: {$ref: '#/components/schemas/ID'}
+      description: Read the next page using the previous response's next value.
     IfMatch:
       name: If-Match
       in: header
@@ -175,6 +233,11 @@ components:
       schema: {type: string, enum: ['*']}
       description: Publish only when no current representation exists.
   requestBodies:
+    Topic:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/WriteTopic'}
     Memory:
       required: true
       content:
@@ -186,6 +249,24 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/WriteContext'}
   responses:
+    TopicList:
+      description: Nonempty topic directories.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items]
+            properties:
+              items:
+                type: array
+                items: {$ref: '#/components/schemas/TopicLink'}
+    Topic:
+      description: A topic directory and a page of its current memories.
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Topic'}
     Context:
       description: Published context
       headers:
@@ -272,3 +353,35 @@ components:
             project: {$ref: '#/components/schemas/ID'}
             version: {type: string}
             updated_at: {type: string, format: date-time}
+
+    WriteTopic:
+      type: object
+      required: [title]
+      properties:
+        title: {type: string, description: Single line up to 96 UTF-8 bytes.}
+        description: {type: string, description: When to open this topic. Up to 192 UTF-8 bytes.}
+        keys:
+          type: array
+          maxItems: 64
+          items: {$ref: '#/components/schemas/ID'}
+    TopicLink:
+      allOf:
+        - {$ref: '#/components/schemas/Ref'}
+        - type: object
+          required: [title, description, path]
+          properties:
+            title: {type: string}
+            description: {type: string}
+            path: {type: string, description: Relative HTTP path to read this directory.}
+    Topic:
+      allOf:
+        - {$ref: '#/components/schemas/TopicLink'}
+        - type: object
+          required: [version, entries]
+          properties:
+            version: {type: string}
+            next: {$ref: '#/components/schemas/ID'}
+            entries:
+              type: array
+              maxItems: 32
+              items: {$ref: '#/components/schemas/Hit'}

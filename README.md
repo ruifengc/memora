@@ -1,6 +1,6 @@
 # Memora
 
-Memora shares project knowledge and personal preferences across one user's agents. Each new conversation can read a short startup context. Later, an agent can search distilled memories and open linked originals when it needs evidence.
+Memora shares project knowledge and personal preferences across one user's agents. Each new conversation can inject a short startup context with links to topic directories. Agents follow a known topic to its distilled memories, search when the right route is unclear, and open originals when they need evidence.
 
 ## Run
 
@@ -31,12 +31,15 @@ curl -sS 'http://127.0.0.1:8787/v1/context?project=memora'
 
 | API | Behavior |
 | --- | --- |
-| `GET /v1/context?project={project}` | Read the published global and selected project snapshots in one request. Each snapshot holds up to 2,400 UTF-8 bytes of Markdown. Absent snapshots are omitted. |
+| `GET /v1/context?project={project}` | Read global and project snapshots, topic links, and ready-to-inject `markdown`. Each snapshot holds up to 2,400 UTF-8 bytes. Absent snapshots are omitted. |
 | `GET /v1/context/global`, `GET /v1/context/projects/{project}` | Read an individual snapshot and its ETag. |
 | `PUT /v1/context/global`, `PUT /v1/context/projects/{project}` | Replace a snapshot with `text` and optional same-scope `references`. |
+| `GET /v1/topics`, `GET /v1/projects/{project}/topics` | Browse nonempty topic directories and get their paths. |
+| `GET /v1/topics/{key}`, `GET /v1/projects/{project}/topics/{key}` | Read one topic directory and its memory keys, without searching. Pass the returned `next` value as `after` to continue. |
+| `PUT /v1/topics/{key}`, `PUT /v1/projects/{project}/topics/{key}` | Publish a topic with a short `title`, a `description` explaining when to open it, and same-scope memory `keys`. An empty list clears the directory. |
 | `PUT /v1/memories/{key}`, `PUT /v1/projects/{project}/memories/{key}` | Create or fully replace a global or project memory. The latest value becomes searchable on commit. |
 | `GET /v1/memories/{key}`, `GET /v1/projects/{project}/memories/{key}` | Read the distilled text and metadata. Append `/original` for the optional original as plain text. |
-| `DELETE /v1/memories/{key}`, `DELETE /v1/projects/{project}/memories/{key}` | Delete a memory and remove it from search. Snapshots explicitly citing it are withheld until republished. |
+| `DELETE /v1/memories/{key}`, `DELETE /v1/projects/{project}/memories/{key}` | Delete a memory and remove it from search. Remove topic links to it immediately. Startup snapshots explicitly citing revised or deleted memories are withheld until republished. |
 | `POST /v1/query` | Return bounded excerpts. Set `project` to search one project or to `""` for global entries. Omit it to search everything. Omit `query` to browse recent items. |
 
 The key and project are stable identifiers chosen by the integration. Use the same project ID in each agent. Write operations accept the returned ETag as `If-Match`, or `If-None-Match: *` to create only. A stale condition returns `412`. Memory writes replace the whole record, including the optional original.
@@ -47,6 +50,8 @@ Search indexes titles and distilled text. It accepts a keyword or a sentence up 
 
 Set `MEMORA_LLM_BASE_URL` (for example, an OpenAI-compatible endpoint ending in `/v1`), `MEMORA_LLM_MODEL`, and `MEMORA_LLM_API_KEY` when the endpoint requires authentication. To enable Aether's Tencent session routing, set `MEMORA_LLM_PROVIDER=tencent`.
 
-The embedded Aether Go worker batches nearby changes and reviews the current snapshot and up to 24 recent distilled memories for that scope. It can keep the current snapshot or propose a replacement. Memora checks the byte budget, evidence keys and versions before publishing. A manual context publication supersedes work queued for that scope at the time it commits. Model errors leave pending work in SQLite for retry. Model credentials are read at startup, and original records never enter this worker's model input.
+The embedded Aether Go organizer processes actual additions, corrections and removals from a durable queue. Batches include the current snapshot, a short list of existing topic descriptions, and relevant notes previously cited by the snapshot or linked to the affected topics. The organizer can route a note into a topic and keep the startup snapshot. Routine notes and raw-only edits need no change to what the next conversation sees.
 
-Integrations call `context` when a conversation starts, then use `query` and exact reads as needed. They choose how to capture and distill their sessions.
+Memora validates evidence keys and checks versions before publishing. Topic edits and a proposed snapshot commit together. Publishing a snapshot explicitly preserves its text for the queued changes while leaving those changes available for topic organization. Model errors leave pending work in SQLite for retry. Original records stay outside model input. Opening a database from the previous version preserves its snapshots and schedules existing memories for topic classification.
+
+At session start, inject the `markdown` returned by `context`. When a topic matches the task, follow its path and fetch the memory keys it lists. Use `query` if the right topic is unclear. Integrations choose when to capture and distill their sessions.

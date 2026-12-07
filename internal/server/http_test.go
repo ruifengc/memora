@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -138,5 +140,66 @@ func TestInvalidBodyAndDanglingReferenceDoNotPublish(t *testing.T) {
 	got, err := db.GetContext(t.Context(), "")
 	if err != nil || got.Text != "existing" {
 		t.Fatalf("existing context lost: %+v %v", got, err)
+	}
+}
+
+func TestPublishTopicWithoutModelAndBrowseItsPages(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "topics.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	send := func(method, path string, body []byte, etag string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if etag != "" {
+			req.Header.Set("If-Match", etag)
+		}
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+
+	keys := make([]string, 0, 33)
+	for i := range 33 {
+		key := fmt.Sprintf("key%02d", i)
+		keys = append(keys, key)
+		if _, err := db.PutMemory(t.Context(), store.Ref{Project: "memora", Key: key},
+			store.WriteMemory{Text: "Workflows and decisions"}, store.Condition{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft := store.WriteTopic{Title: "Workflow", Description: "Open for project decisions.", Keys: keys}
+	raw, _ := json.Marshal(draft)
+	path := "/v1/projects/memora/topics/workflow"
+	first := send("PUT", path, raw, "", 200)
+	var page store.Topic
+	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil || len(page.Entries) != 32 || page.Next != "key31" {
+		t.Fatalf("unexpected first page: %s (%v)", first.Body.String(), err)
+	}
+	next := send("GET", path+"?after="+page.Next, nil, "", 200)
+	page = store.Topic{}
+	if err := json.Unmarshal(next.Body.Bytes(), &page); err != nil || len(page.Entries) != 1 || page.Entries[0].Key != "key32" || page.Next != "" {
+		t.Fatalf("unexpected last page: %s (%v)", next.Body.String(), err)
+	}
+	send("PUT", "/v1/topics/workflow", raw, "", 400)
+	list := send("GET", "/v1/projects/memora/topics", nil, "", 200)
+	if !strings.Contains(list.Body.String(), path) {
+		t.Fatalf("missing topic in catalog: %s", list.Body.String())
+	}
+	draft.Keys = []string{}
+	empty, _ := json.Marshal(draft)
+	send("PUT", path, empty, first.Header().Get("ETag"), 200)
+	send("PUT", path, raw, first.Header().Get("ETag"), 412)
+	start := send("GET", "/v1/context?project=memora", nil, "", 200)
+	if strings.TrimSpace(start.Body.String()) != "{}" {
+		t.Fatalf("empty topic is still promoted: %s", start.Body.String())
 	}
 }
