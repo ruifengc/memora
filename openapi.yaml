@@ -1,0 +1,274 @@
+openapi: 3.0.3
+info:
+  title: Memora
+  version: 1.0.0
+  description: Shared startup context and searchable memory for one user across agents.
+servers:
+  - url: http://127.0.0.1:8787
+security:
+  - {}
+  - bearer: []
+paths:
+  /healthz:
+    get:
+      operationId: health
+      responses:
+        '204': {description: Running}
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/context:
+    get:
+      operationId: getStartupContext
+      parameters:
+        - {name: project, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: Latest published snapshots
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  global: {$ref: '#/components/schemas/Context'}
+                  project: {$ref: '#/components/schemas/Context'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/context/global:
+    get:
+      operationId: getGlobalContext
+      responses:
+        '200': {$ref: '#/components/responses/Context'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: putGlobalContext
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/CreateOnly'}
+      requestBody: {$ref: '#/components/requestBodies/Context'}
+      responses:
+        '200': {$ref: '#/components/responses/Context'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/context/projects/{project}:
+    parameters: [{$ref: '#/components/parameters/Project'}]
+    get:
+      operationId: getProjectContext
+      responses:
+        '200': {$ref: '#/components/responses/Context'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: putProjectContext
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/CreateOnly'}
+      requestBody: {$ref: '#/components/requestBodies/Context'}
+      responses:
+        '200': {$ref: '#/components/responses/Context'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/memories/{key}:
+    parameters: [{$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getGlobalMemory
+      responses:
+        '200': {$ref: '#/components/responses/Memory'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: putGlobalMemory
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/CreateOnly'}
+      requestBody: {$ref: '#/components/requestBodies/Memory'}
+      responses:
+        '200': {$ref: '#/components/responses/Memory'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteGlobalMemory
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      responses:
+        '204': {description: Deleted or already absent}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}:
+    parameters:
+      - {$ref: '#/components/parameters/Project'}
+      - {$ref: '#/components/parameters/Key'}
+    get:
+      operationId: getProjectMemory
+      responses:
+        '200': {$ref: '#/components/responses/Memory'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: putProjectMemory
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/CreateOnly'}
+      requestBody: {$ref: '#/components/requestBodies/Memory'}
+      responses:
+        '200': {$ref: '#/components/responses/Memory'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteProjectMemory
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      responses:
+        '204': {description: Deleted or already absent}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/memories/{key}/original:
+    parameters: [{$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getGlobalOriginal
+      responses:
+        '200': {$ref: '#/components/responses/Original'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}/original:
+    parameters:
+      - {$ref: '#/components/parameters/Project'}
+      - {$ref: '#/components/parameters/Key'}
+    get:
+      operationId: getProjectOriginal
+      responses:
+        '200': {$ref: '#/components/responses/Original'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/query:
+    post:
+      operationId: queryMemories
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                project: {type: string, description: 'Omit for all projects. Use an empty string for global memories.'}
+                query: {type: string, description: 'Literal terms. Omit to browse recent memories.'}
+                limit: {type: integer, minimum: 1, maximum: 50, default: 10}
+      responses:
+        '200':
+          description: Matching memory excerpts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Hit'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    Project:
+      name: project
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/ID'}
+    Key:
+      name: key
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/ID'}
+    IfMatch:
+      name: If-Match
+      in: header
+      schema: {type: string}
+      description: Use the quoted ETag, or * to require an existing representation.
+    CreateOnly:
+      name: If-None-Match
+      in: header
+      schema: {type: string, enum: ['*']}
+      description: Publish only when no current representation exists.
+  requestBodies:
+    Memory:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/WriteMemory'}
+    Context:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/WriteContext'}
+  responses:
+    Context:
+      description: Published context
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Context'}
+    Memory:
+      description: Memory without its optional original
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Memory'}
+    Original:
+      description: Original content
+      content:
+        text/plain:
+          schema: {type: string}
+    Error:
+      description: Request failed. A failed write condition returns 412.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {type: string}
+  schemas:
+    ID:
+      type: string
+      pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'
+    Ref:
+      type: object
+      required: [key]
+      properties:
+        project: {$ref: '#/components/schemas/ID'}
+        key: {$ref: '#/components/schemas/ID'}
+    WriteMemory:
+      type: object
+      required: [text]
+      properties:
+        title: {type: string}
+        text: {type: string, description: 'Distilled memory. Maximum 24,000 UTF-8 bytes.'}
+        source: {type: string}
+        original: {type: string, description: Optional original text. Maximum 4 MiB.}
+    Memory:
+      allOf:
+        - {$ref: '#/components/schemas/Ref'}
+        - type: object
+          required: [text, has_original, version, updated_at]
+          properties:
+            title: {type: string}
+            text: {type: string}
+            source: {type: string}
+            has_original: {type: boolean}
+            version: {type: string}
+            updated_at: {type: string, format: date-time}
+    Hit:
+      allOf:
+        - {$ref: '#/components/schemas/Ref'}
+        - type: object
+          required: [excerpt, has_original]
+          properties:
+            title: {type: string}
+            excerpt: {type: string}
+            source: {type: string}
+            has_original: {type: boolean}
+    WriteContext:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string, description: 'Markdown. Maximum 2,400 UTF-8 bytes.'}
+        references:
+          type: array
+          maxItems: 24
+          items: {$ref: '#/components/schemas/Ref'}
+    Context:
+      allOf:
+        - {$ref: '#/components/schemas/WriteContext'}
+        - type: object
+          required: [version, updated_at]
+          properties:
+            project: {$ref: '#/components/schemas/ID'}
+            version: {type: string}
+            updated_at: {type: string, format: date-time}

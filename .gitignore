@@ -19,3 +19,9 @@
 
 # Go workspace file
 go.work
+
+# Local executable and SQLite state
+/memora
+*.db
+*.db-wal
+*.db-shm
