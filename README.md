@@ -55,3 +55,11 @@ The embedded Aether Go organizer processes actual additions, corrections and rem
 Memora validates evidence keys and checks versions before publishing. Topic edits and a proposed snapshot commit together. Publishing a snapshot explicitly preserves its text for the queued changes while leaving those changes available for topic organization. Model errors leave pending work in SQLite for retry. Original records stay outside model input. Opening a database from the previous version preserves its snapshots and schedules existing memories for topic classification.
 
 At session start, inject the `markdown` returned by `context`. When a topic matches the task, follow its path and fetch the memory keys it lists. Use `query` if the right topic is unclear. Integrations choose when to capture and distill their sessions.
+
+## Dream over an existing topic
+
+With a model configured, `POST /v1/projects/{project}/topics/{key}/dream` previews a short topic synthesis from up to 20 distilled notes. For global topics use `POST /v1/topics/{key}/dream`. The response carries the base ETag and an optional `proposal`. If the model chooses to keep the current synthesis, the proposal is omitted.
+
+To publish, send the proposal object as JSON to `PUT /v1/projects/{project}/topics/{key}/synthesis` or the global equivalent. Set `If-Match` to the preview ETag. Replies return `412` if the topic or cited evidence changed. Published syntheses appear on topic reads and are withheld when a cited note changes or is deleted. Explicit publication accepts a hand-written synthesis with evidence versions from exact memory reads, including when no model is configured.
+
+The [memory maintenance design](docs/memory-maintenance.md) describes the current manual pass and possible scheduling and maintenance extensions.

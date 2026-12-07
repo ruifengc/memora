@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -15,13 +16,18 @@ import (
 	"github.com/ruifengc/memora/internal/store"
 )
 
-type API struct {
-	store *store.Store
-	log   *slog.Logger
+type Dreamer interface {
+	Dream(context.Context, store.TopicDraft) (*store.WriteSynthesis, error)
 }
 
-func New(db *store.Store, token string, logger *slog.Logger) http.Handler {
-	api := API{store: db, log: logger}
+type API struct {
+	store   *store.Store
+	log     *slog.Logger
+	dreamer Dreamer
+}
+
+func New(db *store.Store, token string, logger *slog.Logger, dreamer Dreamer) http.Handler {
+	api := API{store: db, log: logger, dreamer: dreamer}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	for _, prefix := range []string{"/v1", "/v1/projects/{project}"} {
@@ -33,6 +39,8 @@ func New(db *store.Store, token string, logger *slog.Logger) http.Handler {
 		mux.HandleFunc("GET "+prefix+"/topics", api.listTopics)
 		mux.HandleFunc("GET "+prefix+"/topics/{key}", api.getTopic)
 		mux.HandleFunc("PUT "+prefix+"/topics/{key}", api.putTopic)
+		mux.HandleFunc("POST "+prefix+"/topics/{key}/dream", api.dreamTopic)
+		mux.HandleFunc("PUT "+prefix+"/topics/{key}/synthesis", api.putSynthesis)
 	}
 	mux.HandleFunc("POST /v1/query", api.query)
 	mux.HandleFunc("GET /v1/context", api.startup)
@@ -158,6 +166,59 @@ func (a API) putTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	topic, err := a.store.PutTopic(r.Context(), ref(r), input, match)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	versioned(w, topic.Version, topic)
+}
+
+func (a API) dreamTopic(w http.ResponseWriter, r *http.Request) {
+	if a.dreamer == nil {
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "topic Dream requires a configured model"})
+		return
+	}
+	match, err := condition(r)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	draft, err := a.store.DraftTopic(r.Context(), ref(r), match)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	proposal, err := a.dreamer.Dream(r.Context(), draft)
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		reply(w, status, map[string]string{"error": "topic Dream could not produce a proposal"})
+		return
+	}
+	result := struct {
+		Version  string                `json:"version"`
+		Proposal *store.WriteSynthesis `json:"proposal,omitempty"`
+	}{draft.Topic.Version, proposal}
+	versioned(w, draft.Topic.Version, result)
+}
+
+func (a API) putSynthesis(w http.ResponseWriter, r *http.Request) {
+	match, err := condition(r)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if match.Match == "" || match.Match == "*" {
+		reply(w, http.StatusPreconditionRequired, map[string]string{"error": "If-Match must contain the topic ETag"})
+		return
+	}
+	var input store.WriteSynthesis
+	if !decode(w, r, 48<<10, &input) {
+		return
+	}
+	topic, err := a.store.PublishSynthesis(r.Context(), ref(r), input, match.Match)
 	if err != nil {
 		a.fail(w, err)
 		return

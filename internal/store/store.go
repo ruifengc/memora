@@ -86,6 +86,9 @@ var schema string
 //go:embed schema_v2.sql
 var schemaV2 string
 
+//go:embed schema_v3.sql
+var schemaV3 string
+
 func Open(ctx context.Context, path string) (*Store, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -120,8 +123,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			}
 			fallthrough
 		case 1:
-			_, err = tx.ExecContext(ctx, schemaV2+"\nPRAGMA user_version=2;")
+			_, err = tx.ExecContext(ctx, schemaV2)
+			if err != nil {
+				break
+			}
+			fallthrough
 		case 2:
+			_, err = tx.ExecContext(ctx, schemaV3+"\nPRAGMA user_version=3;")
+		case 3:
 		default:
 			err = fmt.Errorf("unsupported database schema version %d", version)
 		}

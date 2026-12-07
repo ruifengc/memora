@@ -71,6 +71,7 @@ func run(logger *slog.Logger) error {
 
 	modelName, baseURL := os.Getenv("MEMORA_LLM_MODEL"), os.Getenv("MEMORA_LLM_BASE_URL")
 	var worker *summary.Worker
+	var dreamer server.Dreamer
 	if modelName != "" || baseURL != "" {
 		if modelName == "" || baseURL == "" {
 			return errors.New("set both MEMORA_LLM_MODEL and MEMORA_LLM_BASE_URL")
@@ -88,6 +89,7 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 		defer worker.Close()
+		dreamer = worker
 	}
 
 	listener, err := net.Listen("tcp", *address)
@@ -95,7 +97,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	httpServer := &http.Server{
-		Handler:           server.New(db, token, logger),
+		Handler:           server.New(db, token, logger, dreamer),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	httpDone := make(chan error, 1)

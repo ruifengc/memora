@@ -18,9 +18,10 @@ type TopicLink struct {
 
 type Topic struct {
 	TopicLink
-	Entries []Hit  `json:"entries"`
-	Version string `json:"version"`
-	Next    string `json:"next,omitempty"`
+	Entries   []Hit           `json:"entries"`
+	Version   string          `json:"version"`
+	Next      string          `json:"next,omitempty"`
+	Synthesis *TopicSynthesis `json:"synthesis,omitempty"`
 }
 
 type WriteTopic struct {
@@ -154,7 +155,14 @@ func readTopic(ctx context.Context, tx *sql.Tx, ref Ref, after string) (Topic, e
 		hit.Excerpt = excerpt(hit.Excerpt, nil)
 		result.Entries = append(result.Entries, hit)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Topic{}, err
+	}
+	if err := rows.Close(); err != nil {
+		return Topic{}, err
+	}
+	result.Synthesis, err = readSynthesis(ctx, tx, id, ref.Project)
+	return result, err
 }
 
 func (s *Store) PutTopic(ctx context.Context, ref Ref, input WriteTopic, condition Condition) (Topic, error) {

@@ -24,7 +24,7 @@ func TestSharedContextQueryAndOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := New(db, token, log)
+	h := New(db, token, log, nil)
 	request := func(method, path, body, match string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -92,7 +92,7 @@ func TestSharedContextQueryAndOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h = New(db, token, log)
+	h = New(db, token, log, nil)
 	if got := request("GET", pathMemory, "", "", 200).Body.String(); !strings.Contains(got, "relational search") {
 		t.Fatalf("restart lost record: %s", got)
 	}
@@ -118,7 +118,7 @@ func TestInvalidBodyAndDanglingReferenceDoNotPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	for _, test := range []struct {
 		body string
 		want int
@@ -149,7 +149,7 @@ func TestPublishTopicWithoutModelAndBrowseItsPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	send := func(method, path string, body []byte, etag string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, bytes.NewReader(body))
