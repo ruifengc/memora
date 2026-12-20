@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-func (s *Store) Startup(ctx context.Context, project string) (StartupContext, error) {
-	if !ValidProject(project) {
+func (s *Store) Startup(ctx context.Context, project, after string) (StartupContext, error) {
+	if !ValidProject(project) || !ValidProject(after) || project != "" && after != "" {
 		return StartupContext{}, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -28,12 +28,15 @@ func (s *Store) Startup(ctx context.Context, project string) (StartupContext, er
 			return StartupContext{}, err
 		}
 	} else {
-		projects, err := projectPage(ctx, tx, "", 32)
+		projects, err := projectPage(ctx, tx, after, 32)
 		if err != nil {
 			return StartupContext{}, err
 		}
 		if len(projects.Items) > 0 {
-			result.Projects, result.ProjectIndex = projects.Items, ProjectIndexPath
+			result.Projects = projects.Items
+			if projects.Next != "" {
+				result.Next = "/v1/context?after=" + projects.Next
+			}
 			result.ProjectCount, err = projectCount(ctx, tx)
 			if err != nil {
 				return StartupContext{}, err

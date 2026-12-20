@@ -31,6 +31,7 @@ func main() {
 func run(logger *slog.Logger) error {
 	address := flag.String("listen", "127.0.0.1:8787", "HTTP listen address")
 	database := flag.String("db", "", "SQLite file (default: user configuration directory)")
+	developer := flag.Bool("dev", false, "enable additional inspection and maintenance endpoints")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
@@ -96,8 +97,12 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	newHandler := server.New
+	if *developer {
+		newHandler = server.NewDeveloper
+	}
 	httpServer := &http.Server{
-		Handler:           server.New(db, token, logger, organizer),
+		Handler:           newHandler(db, token, logger, organizer),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	httpDone := make(chan error, 1)
@@ -108,7 +113,7 @@ func run(logger *slog.Logger) error {
 	} else {
 		go func() { defer close(workerDone); worker.Run(ctx) }()
 	}
-	logger.Info("memora listening", "address", listener.Addr().String(), "auto_context", worker != nil)
+	logger.Info("memora listening", "address", listener.Addr().String(), "auto_context", worker != nil, "developer", *developer)
 	select {
 	case err := <-httpDone:
 		stop()

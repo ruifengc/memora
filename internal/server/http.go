@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -26,44 +27,33 @@ type API struct {
 	store     *store.Store
 	log       *slog.Logger
 	organizer Organizer
+	developer bool
 }
 
 func New(db *store.Store, token string, logger *slog.Logger, organizer Organizer) http.Handler {
-	api := API{store: db, log: logger, organizer: organizer}
+	return newHandler(db, token, logger, organizer, false)
+}
+
+func NewDeveloper(db *store.Store, token string, logger *slog.Logger, organizer Organizer) http.Handler {
+	return newHandler(db, token, logger, organizer, true)
+}
+
+func newHandler(db *store.Store, token string, logger *slog.Logger, organizer Organizer, developer bool) http.Handler {
+	api := API{store: db, log: logger, organizer: organizer, developer: developer}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		reply(w, http.StatusOK, map[string]any{"service": "memora", "llm_configured": organizer != nil})
 	})
-	for _, prefix := range []string{"/v1", "/v1/projects/{project}"} {
-		resource := prefix + "/memories/{key}"
-		mux.HandleFunc("PUT "+resource, api.putMemory)
-		mux.HandleFunc("GET "+resource, api.getMemory)
-		mux.HandleFunc("DELETE "+resource, api.deleteMemory)
-		mux.HandleFunc("GET "+resource+"/original", api.original)
-		mux.HandleFunc("GET "+resource+"/relations", api.relations)
-		mux.HandleFunc("PUT "+resource+"/relations", api.putRelations)
-		mux.HandleFunc("GET "+resource+"/related", api.related)
-		mux.HandleFunc("GET "+resource+"/observations", api.memoryObservations)
-		mux.HandleFunc("GET "+resource+"/revisions", api.revisions)
-		mux.HandleFunc("GET "+resource+"/revisions/{version}", api.revision)
-		mux.HandleFunc("GET "+prefix+"/topics", api.listTopics)
-		mux.HandleFunc("GET "+prefix+"/topics/{key}", api.getTopic)
-		mux.HandleFunc("PUT "+prefix+"/topics/{key}", api.putTopic)
-		mux.HandleFunc("POST "+prefix+"/topics/{key}/dream", api.dreamTopic)
-		mux.HandleFunc("PUT "+prefix+"/topics/{key}/synthesis", api.putSynthesis)
-	}
+	mux.HandleFunc("PUT "+memoryRoute, api.putMemory)
+	mux.HandleFunc("GET "+memoryRoute, api.getMemory)
+	mux.HandleFunc("DELETE "+memoryRoute, api.deleteMemory)
+	mux.HandleFunc("GET "+topicRoute, api.getTopic)
 	mux.HandleFunc("POST /v1/query", api.query)
 	mux.HandleFunc("POST /v1/remember", api.remember)
-	mux.HandleFunc("GET /v1/observations/{id}", api.observation)
-	mux.HandleFunc("DELETE /v1/observations/{id}", api.deleteObservation)
-	mux.HandleFunc("GET /v1/observations/{id}/original", api.observationOriginal)
 	mux.HandleFunc("GET /v1/context", api.startup)
-	mux.HandleFunc("GET "+store.ProjectIndexPath, api.listProjects)
-	for _, scope := range []string{"/v1/context/global", "/v1/context/projects/{project}"} {
-		mux.HandleFunc("GET "+scope, api.getContext)
-		mux.HandleFunc("PUT "+scope, api.putContext)
+	if developer {
+		api.registerDeveloper(mux)
 	}
 	if token == "" {
 		return mux
@@ -80,10 +70,43 @@ func New(db *store.Store, token string, logger *slog.Logger, organizer Organizer
 	})
 }
 
-func ref(r *http.Request) store.Ref {
-	return store.Ref{Project: r.PathValue("project"), Key: r.PathValue("key")}
+const (
+	projectRoute = "/v1/projects/{project}"
+	memoryRoute  = projectRoute + "/memories/{key}"
+	topicRoute   = projectRoute + "/topics/{key}"
+)
+
+func (a API) registerDeveloper(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+memoryRoute+"/original", a.original)
+	mux.HandleFunc("GET "+memoryRoute+"/relations", a.relations)
+	mux.HandleFunc("PUT "+memoryRoute+"/relations", a.putRelations)
+	mux.HandleFunc("GET "+projectRoute+"/topics", a.listTopics)
+	mux.HandleFunc("PUT "+topicRoute, a.putTopic)
+	mux.HandleFunc("POST "+topicRoute+"/dream", a.dreamTopic)
+	mux.HandleFunc("PUT "+topicRoute+"/synthesis", a.putSynthesis)
+	mux.HandleFunc("PUT "+projectRoute+"/context", a.putContext)
+	mux.HandleFunc("GET /v1/observations/{id}", a.observation)
+	mux.HandleFunc("DELETE /v1/observations/{id}", a.deleteObservation)
+	mux.HandleFunc("GET /v1/observations/{id}/original", a.observationOriginal)
 }
+
+func project(r *http.Request) string {
+	name := r.PathValue("project")
+	if name == store.GlobalScope {
+		return ""
+	}
+	return name
+}
+
+func ref(r *http.Request) store.Ref {
+	return store.Ref{Project: project(r), Key: r.PathValue("key")}
+}
+
 func (a API) putMemory(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		a.fail(w, store.ErrInvalid)
+		return
+	}
 	var input store.WriteMemory
 	if !decode(w, r, 6*store.OriginalBytes, &input) {
 		return
@@ -102,6 +125,10 @@ func (a API) putMemory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) getMemory(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		a.inspectMemory(w, r)
+		return
+	}
 	item, err := a.store.GetMemory(r.Context(), ref(r))
 	if err != nil {
 		a.fail(w, err)
@@ -110,7 +137,54 @@ func (a API) getMemory(w http.ResponseWriter, r *http.Request) {
 	versioned(w, item.Version, item)
 }
 
+// Expanded reads have independent page versions, so the base memory ETag
+// applies only to the plain GET. A cursor belongs to exactly one expansion.
+func (a API) inspectMemory(w http.ResponseWriter, r *http.Request) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || !a.developer {
+		a.fail(w, store.ErrInvalid)
+		return
+	}
+	for key, values := range q {
+		if len(values) != 1 || values[0] == "" || (key != "include" && key != "version" && key != "after") {
+			a.fail(w, store.ErrInvalid)
+			return
+		}
+	}
+	if version := q.Get("version"); version != "" {
+		if len(q) != 1 {
+			a.fail(w, store.ErrInvalid)
+			return
+		}
+		out, err := a.store.Revision(r.Context(), ref(r), version)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, out)
+		return
+	}
+	var after int64
+	if q.Has("after") {
+		after, err = strconv.ParseInt(q.Get("after"), 10, 64)
+		if err != nil || after < 0 || strings.Contains(q.Get("include"), ",") {
+			a.fail(w, store.ErrInvalid)
+			return
+		}
+	}
+	out, err := a.store.InspectMemory(r.Context(), ref(r), strings.Split(q.Get("include"), ","), after)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
 func (a API) deleteMemory(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		a.fail(w, store.ErrInvalid)
+		return
+	}
 	condition, err := condition(r)
 	if err == nil {
 		err = a.store.DeleteMemory(r.Context(), ref(r), condition)
@@ -167,24 +241,6 @@ func (a API) putRelations(w http.ResponseWriter, r *http.Request) {
 	versioned(w, out.Version, out)
 }
 
-func (a API) related(w http.ResponseWriter, r *http.Request) {
-	var after int64
-	var err error
-	if value := r.URL.Query().Get("after"); value != "" {
-		after, err = strconv.ParseInt(value, 10, 64)
-	}
-	if err != nil || after < 0 {
-		a.fail(w, store.ErrInvalid)
-		return
-	}
-	out, err := a.store.Related(r.Context(), ref(r), after)
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	reply(w, http.StatusOK, out)
-}
-
 func (a API) remember(w http.ResponseWriter, r *http.Request) {
 	var input store.RememberInput
 	if !decode(w, r, 6*store.OriginalBytes, &input) {
@@ -236,51 +292,6 @@ func (a API) deleteObservation(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a API) memoryObservations(w http.ResponseWriter, r *http.Request) {
-	var after int64
-	var err error
-	if value := r.URL.Query().Get("after"); value != "" {
-		after, err = strconv.ParseInt(value, 10, 64)
-	}
-	if err != nil || after < 0 {
-		a.fail(w, store.ErrInvalid)
-		return
-	}
-	out, err := a.store.MemoryObservations(r.Context(), ref(r), after)
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	reply(w, http.StatusOK, out)
-}
-
-func (a API) revisions(w http.ResponseWriter, r *http.Request) {
-	var after int64
-	var err error
-	if value := r.URL.Query().Get("after"); value != "" {
-		after, err = strconv.ParseInt(value, 10, 64)
-	}
-	if err != nil || after < 0 {
-		a.fail(w, store.ErrInvalid)
-		return
-	}
-	out, err := a.store.Revisions(r.Context(), ref(r), after)
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	reply(w, http.StatusOK, out)
-}
-
-func (a API) revision(w http.ResponseWriter, r *http.Request) {
-	out, err := a.store.Revision(r.Context(), ref(r), r.PathValue("version"))
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	reply(w, http.StatusOK, out)
-}
-
 func (a API) query(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Project *string `json:"project"`
@@ -312,7 +323,7 @@ func (a API) listTopics(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		page, err := a.store.TopicsPage(r.Context(), r.PathValue("project"), r.URL.Query().Get("after"), limit)
+		page, err := a.store.TopicsPage(r.Context(), project(r), r.URL.Query().Get("after"), limit)
 		if err != nil {
 			a.fail(w, err)
 			return
@@ -320,7 +331,7 @@ func (a API) listTopics(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, page)
 		return
 	}
-	topics, err := a.store.ListTopics(r.Context(), r.PathValue("project"))
+	topics, err := a.store.ListTopics(r.Context(), project(r))
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -408,31 +419,14 @@ func (a API) putSynthesis(w http.ResponseWriter, r *http.Request) {
 	versioned(w, topic.Version, topic)
 }
 
-func (a API) listProjects(w http.ResponseWriter, r *http.Request) {
-	page, err := a.store.Projects(r.Context(), r.URL.Query().Get("after"))
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	reply(w, http.StatusOK, page)
-}
-
 func (a API) startup(w http.ResponseWriter, r *http.Request) {
-	out, err := a.store.Startup(r.Context(), r.URL.Query().Get("project"))
+	q := r.URL.Query()
+	out, err := a.store.Startup(r.Context(), q.Get("project"), q.Get("after"))
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
 	reply(w, http.StatusOK, out)
-}
-
-func (a API) getContext(w http.ResponseWriter, r *http.Request) {
-	out, err := a.store.GetContext(r.Context(), r.PathValue("project"))
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	versioned(w, out.Version, out)
 }
 
 func (a API) putContext(w http.ResponseWriter, r *http.Request) {
@@ -453,7 +447,7 @@ func (a API) putContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	content := store.WriteContext{Text: *input.Text, References: input.References}
-	out, err := a.store.PutContext(r.Context(), r.PathValue("project"), content, match)
+	out, err := a.store.PutContext(r.Context(), project(r), content, match)
 	if err != nil {
 		a.fail(w, err)
 		return

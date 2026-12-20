@@ -47,19 +47,7 @@ func (s *Store) Revision(ctx context.Context, ref Ref, version string) (MemoryRe
 	return out, err
 }
 
-func (s *Store) Revisions(ctx context.Context, ref Ref, after int64) (RevisionPage, error) {
-	if after < 0 {
-		return RevisionPage{}, ErrInvalid
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return RevisionPage{}, err
-	}
-	defer tx.Rollback()
-	id, err := memoryID(ctx, tx, ref)
-	if err != nil {
-		return RevisionPage{}, err
-	}
+func readRevisions(ctx context.Context, tx *sql.Tx, ref Ref, id, after int64) (RevisionPage, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,version,title,substr(text,1,241),updated_at,replaced_at
 		FROM memory_revisions WHERE memory_id=? AND id>? ORDER BY id LIMIT 21`, id, after)
 	if err != nil {
@@ -79,7 +67,7 @@ func (s *Store) Revisions(ctx context.Context, ref Ref, after int64) (RevisionPa
 			break
 		}
 		item.Excerpt = excerpt(item.Excerpt, nil)
-		item.Path = memoryPath(ref) + "/revisions/" + item.Version
+		item.Path = memoryPath(ref) + "?version=" + item.Version
 		item.UpdatedAt, item.ReplacedAt = time.UnixMilli(updated).UTC(), time.UnixMilli(replaced).UTC()
 		out.Items = append(out.Items, item)
 		last = rowID
@@ -90,5 +78,5 @@ func (s *Store) Revisions(ctx context.Context, ref Ref, after int64) (RevisionPa
 	if err := rows.Close(); err != nil {
 		return RevisionPage{}, err
 	}
-	return out, tx.Commit()
+	return out, nil
 }

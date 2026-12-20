@@ -159,26 +159,11 @@ func (s *Store) PutRelations(ctx context.Context, ref Ref, items []Relation, con
 }
 
 func memoryPath(ref Ref) string {
-	if ref.Project == "" {
-		return "/v1/memories/" + ref.Key
-	}
-	return "/v1/projects/" + ref.Project + "/memories/" + ref.Key
+	return projectPath(ref.Project) + "/memories/" + ref.Key
 }
 
-// Related returns both outgoing and incoming edges, one bounded hop at a time.
-func (s *Store) Related(ctx context.Context, ref Ref, after int64) (RelatedPage, error) {
-	if after < 0 {
-		return RelatedPage{}, ErrInvalid
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return RelatedPage{}, err
-	}
-	defer tx.Rollback()
-	id, err := memoryID(ctx, tx, ref)
-	if err != nil {
-		return RelatedPage{}, err
-	}
+// readRelated returns both outgoing and incoming edges, one bounded hop at a time.
+func readRelated(ctx context.Context, tx *sql.Tx, id, after int64) (RelatedPage, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.kind,r.source_id=?,m.project,m.key,m.title,
 		substr(m.text,1,241),m.source,m.original IS NOT NULL OR EXISTS
 			(SELECT 1 FROM observations o WHERE o.memory_id=m.id AND o.original IS NOT NULL)
@@ -217,5 +202,5 @@ func (s *Store) Related(ctx context.Context, ref Ref, after int64) (RelatedPage,
 	if err := rows.Close(); err != nil {
 		return RelatedPage{}, err
 	}
-	return out, tx.Commit()
+	return out, nil
 }

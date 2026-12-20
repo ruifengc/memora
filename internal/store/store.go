@@ -54,9 +54,6 @@ type Memory struct {
 	Version     string    `json:"version"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	Path        string    `json:"path"`
-	RelatedPath string    `json:"related_path"`
-	SourcesPath string    `json:"sources_path"`
-	HistoryPath string    `json:"history_path"`
 }
 
 type WriteContext struct {
@@ -74,7 +71,7 @@ type Context struct {
 
 type StartupContext struct {
 	Projects     []ProjectLink `json:"projects,omitempty"`
-	ProjectIndex string        `json:"project_index,omitempty"`
+	Next         string        `json:"next,omitempty"`
 	ProjectCount int           `json:"project_count,omitempty"`
 	Global       *Context      `json:"global,omitempty"`
 	Project      *Context      `json:"project,omitempty"`
@@ -222,9 +219,6 @@ func scanMemory(row scanner) (Memory, error) {
 	}
 	m.UpdatedAt = time.UnixMilli(timestamp).UTC()
 	m.Path = memoryPath(m.Ref)
-	m.RelatedPath = m.Path + "/related"
-	m.SourcesPath = m.Path + "/observations"
-	m.HistoryPath = m.Path + "/revisions"
 	return m, err
 }
 

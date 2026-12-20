@@ -56,7 +56,8 @@ func TestLiveRememberCorrection(t *testing.T) {
 	if err != nil || replayed.Memory == nil || replayed.Memory.Version != result.Memory.Version {
 		t.Fatalf("replay = %+v %v", replayed, err)
 	}
-	old, err := db.Revisions(ctx, ref, 0)
+	oldDetails, err := db.InspectMemory(ctx, ref, []string{"history"}, 0)
+	old := oldDetails.History
 	if err != nil || len(old.Items) != 1 {
 		t.Fatalf("old version not retained: %+v %v", old, err)
 	}

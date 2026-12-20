@@ -42,7 +42,7 @@ func TestExistingDatabaseBackfillsTopicsWithoutReplacingContext(t *testing.T) {
 	}}}}); err != nil {
 		t.Fatal(err)
 	}
-	start, err := s.Startup(ctx, "memora")
+	start, err := s.Startup(ctx, "memora", "")
 	if err != nil || start.Project == nil || start.Project.Version != "context-old" || len(start.Topics) != 1 {
 		t.Fatalf("startup after backfill: %+v %v", start, err)
 	}

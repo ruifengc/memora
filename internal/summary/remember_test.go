@@ -148,9 +148,8 @@ func TestRememberNavigatesIndexAndIntegratesWithEvidence(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Action != "updated" || result.Memory == nil || result.Memory.Ref != ref {
 		t.Fatalf("unexpected result: %s %v", response.Body.String(), err)
 	}
-	if result.Memory.Path != "/v1/projects/alpha/memories/decoder" || result.Memory.RelatedPath != result.Memory.Path+"/related" ||
-		result.Memory.SourcesPath != result.Memory.Path+"/observations" || result.Memory.HistoryPath != result.Memory.Path+"/revisions" {
-		t.Fatalf("memory is missing navigation paths: %+v", result.Memory)
+	if result.Memory.Path != "/v1/projects/alpha/memories/decoder" {
+		t.Fatalf("unexpected default navigation paths: %+v", result.Memory)
 	}
 	if calls.Load() != 4 {
 		t.Fatalf("expected two navigations, a selection and an inspection; got %d model calls", calls.Load())

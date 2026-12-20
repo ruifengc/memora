@@ -8,7 +8,15 @@ import (
 	"unicode/utf8"
 )
 
-const ProjectIndexPath = "/v1/projects"
+// GlobalScope cannot collide with a valid project ID. JSON still uses "".
+const GlobalScope = "~"
+
+func projectPath(project string) string {
+	if project == "" {
+		project = GlobalScope
+	}
+	return "/v1/projects/" + project
+}
 
 type ProjectLink struct {
 	Key         string      `json:"key"`
@@ -21,13 +29,6 @@ type ProjectLink struct {
 type ProjectPage struct {
 	Items []ProjectLink `json:"items"`
 	Next  string        `json:"next,omitempty"`
-}
-
-func (s *Store) Projects(ctx context.Context, after string) (ProjectPage, error) {
-	if !ValidProject(after) {
-		return ProjectPage{}, ErrInvalid
-	}
-	return projectPage(ctx, s.db, after, 50)
 }
 
 func projectPage(ctx context.Context, db queryer, after string, limit int) (ProjectPage, error) {

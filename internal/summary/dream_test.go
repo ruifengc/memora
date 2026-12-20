@@ -78,7 +78,7 @@ func TestDreamPreviewPublishAndInvalidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer worker.Close()
-	api := httptest.NewServer(server.New(db, "", log, worker))
+	api := httptest.NewServer(server.NewDeveloper(db, "", log, worker))
 	defer api.Close()
 	call := func(method, suffix string, body []byte, tag string, status int) (*http.Response, []byte) {
 		t.Helper()

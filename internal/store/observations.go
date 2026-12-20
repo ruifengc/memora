@@ -118,19 +118,7 @@ func (s *Store) DeleteObservation(ctx context.Context, id string) error {
 	return tx.Commit()
 }
 
-func (s *Store) MemoryObservations(ctx context.Context, ref Ref, after int64) (ObservationPage, error) {
-	if after < 0 {
-		return ObservationPage{}, ErrInvalid
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return ObservationPage{}, err
-	}
-	defer tx.Rollback()
-	id, err := memoryID(ctx, tx, ref)
-	if err != nil {
-		return ObservationPage{}, err
-	}
+func readMemoryObservations(ctx context.Context, tx *sql.Tx, id, after int64) (ObservationPage, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT rowid,`+observationColumns+` FROM observations WHERE memory_id=? AND rowid>? ORDER BY rowid LIMIT 21`, id, after)
 	if err != nil {
 		return ObservationPage{}, err
@@ -164,5 +152,5 @@ func (s *Store) MemoryObservations(ctx context.Context, ref Ref, after int64) (O
 	if err := rows.Close(); err != nil {
 		return ObservationPage{}, err
 	}
-	return out, tx.Commit()
+	return out, nil
 }

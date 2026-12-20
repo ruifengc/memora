@@ -201,7 +201,7 @@ func TestOrganizerKeepsStableContextAndRoutesCorrectedProjectMemory(t *testing.T
 		t.Fatal(err)
 	}
 	defer worker.Close()
-	api := httptest.NewServer(server.New(db, "", log, worker))
+	api := httptest.NewServer(server.NewDeveloper(db, "", log, worker))
 	defer api.Close()
 	call := func(method, path, body string, status int) []byte {
 		t.Helper()

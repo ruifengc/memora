@@ -1,0 +1,383 @@
+openapi: 3.0.3
+info:
+  title: Memora developer mode
+  version: 1.0.0
+  description: Full API when started with -dev. Keep openapi.yaml alongside this file.
+servers:
+  - url: http://127.0.0.1:8787
+security:
+  - {}
+  - bearer: []
+paths:
+  /v1/status:
+    $ref: './openapi.yaml#/paths/~1v1~1status'
+  /v1/context:
+    $ref: './openapi.yaml#/paths/~1v1~1context'
+  /v1/query:
+    $ref: './openapi.yaml#/paths/~1v1~1query'
+  /v1/remember:
+    $ref: './openapi.yaml#/paths/~1v1~1remember'
+  /v1/projects/{project}/memories/{key}:
+    parameters:
+      - {$ref: './openapi.yaml#/components/parameters/Project'}
+      - {$ref: './openapi.yaml#/components/parameters/Key'}
+    get:
+      operationId: getProjectMemory
+      description: Plain reads return a memory ETag. Use include for detail pages or version alone for a previous revision.
+      parameters:
+        - name: include
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 3
+            uniqueItems: true
+            items: {type: string, enum: [related, sources, history]}
+        - {$ref: '#/components/parameters/AfterCursor'}
+        - name: version
+          in: query
+          schema: {$ref: './openapi.yaml#/components/schemas/ID'}
+      responses:
+        '200':
+          description: Current memory with optional detail pages, or a historical revision.
+          headers:
+            ETag: {schema: {type: string}}
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - {$ref: '#/components/schemas/MemoryDetails'}
+                  - {$ref: '#/components/schemas/MemoryRevision'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+    put:
+      operationId: putProjectMemory
+      parameters:
+        - {$ref: './openapi.yaml#/components/parameters/IfMatch'}
+        - {$ref: './openapi.yaml#/components/parameters/CreateOnly'}
+      requestBody: {$ref: './openapi.yaml#/components/requestBodies/Memory'}
+      responses:
+        '200': {$ref: './openapi.yaml#/components/responses/Memory'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+    delete:
+      operationId: deleteProjectMemory
+      parameters: [{$ref: './openapi.yaml#/components/parameters/IfMatch'}]
+      responses:
+        '204': {description: Deleted or already absent}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}/original:
+    parameters:
+      - {$ref: './openapi.yaml#/components/parameters/Project'}
+      - {$ref: './openapi.yaml#/components/parameters/Key'}
+    get:
+      operationId: getProjectOriginal
+      responses:
+        '200': {$ref: '#/components/responses/Original'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}/relations:
+    parameters: [{$ref: './openapi.yaml#/components/parameters/Project'}, {$ref: './openapi.yaml#/components/parameters/Key'}]
+    get:
+      operationId: getProjectMemoryRelations
+      responses:
+        '200': {$ref: '#/components/responses/RelationSet'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+    put:
+      operationId: putProjectMemoryRelations
+      parameters: [{$ref: './openapi.yaml#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/Relations'}
+      responses:
+        '200': {$ref: '#/components/responses/RelationSet'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/observations/{id}:
+    parameters: [{$ref: '#/components/parameters/ObservationID'}]
+    get:
+      operationId: getObservation
+      responses:
+        '200': {$ref: '#/components/responses/Observation'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+    delete:
+      operationId: deleteObservation
+      responses:
+        '204': {description: Deleted or already absent}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/observations/{id}/original:
+    parameters: [{$ref: '#/components/parameters/ObservationID'}]
+    get:
+      operationId: getObservationOriginal
+      responses:
+        '200': {$ref: '#/components/responses/Original'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/projects/{project}/topics:
+    parameters: [{$ref: './openapi.yaml#/components/parameters/Project'}]
+    get:
+      operationId: listProjectTopics
+      parameters: [{$ref: './openapi.yaml#/components/parameters/TopicAfter'}, {$ref: '#/components/parameters/TopicLimit'}]
+      responses:
+        '200': {$ref: '#/components/responses/TopicList'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/projects/{project}/topics/{key}:
+    parameters:
+      - {$ref: './openapi.yaml#/components/parameters/Project'}
+      - {$ref: './openapi.yaml#/components/parameters/Key'}
+    get:
+      operationId: getProjectTopic
+      parameters: [{$ref: './openapi.yaml#/components/parameters/TopicAfter'}]
+      responses:
+        '200': {$ref: './openapi.yaml#/components/responses/Topic'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+    put:
+      operationId: putProjectTopic
+      parameters:
+        - {$ref: './openapi.yaml#/components/parameters/IfMatch'}
+        - {$ref: './openapi.yaml#/components/parameters/CreateOnly'}
+      requestBody: {$ref: '#/components/requestBodies/Topic'}
+      responses:
+        '200': {$ref: './openapi.yaml#/components/responses/Topic'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/projects/{project}/topics/{key}/dream:
+    parameters:
+      - {$ref: './openapi.yaml#/components/parameters/Project'}
+      - {$ref: './openapi.yaml#/components/parameters/Key'}
+    post:
+      operationId: previewProjectDream
+      parameters: [{$ref: './openapi.yaml#/components/parameters/IfMatch'}]
+      responses:
+        '200': {$ref: '#/components/responses/SynthesisProposal'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/projects/{project}/topics/{key}/synthesis:
+    parameters:
+      - {$ref: './openapi.yaml#/components/parameters/Project'}
+      - {$ref: './openapi.yaml#/components/parameters/Key'}
+    put:
+      operationId: publishProjectSynthesis
+      parameters: [{$ref: '#/components/parameters/SynthesisIfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/WriteSynthesis'}
+      responses:
+        '200': {$ref: './openapi.yaml#/components/responses/Topic'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+  /v1/projects/{project}/context:
+    parameters: [{$ref: './openapi.yaml#/components/parameters/Project'}]
+    put:
+      operationId: putProjectContext
+      parameters:
+        - {$ref: './openapi.yaml#/components/parameters/IfMatch'}
+        - {$ref: './openapi.yaml#/components/parameters/CreateOnly'}
+      requestBody: {$ref: '#/components/requestBodies/Context'}
+      responses:
+        '200': {$ref: '#/components/responses/Context'}
+        default: {$ref: './openapi.yaml#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    ObservationID:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: './openapi.yaml#/components/schemas/ID'}
+    AfterCursor:
+      name: after
+      in: query
+      schema: {type: integer, format: int64, minimum: 0}
+      description: Use the previous page's next cursor.
+    TopicLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100}
+      description: Request a bounded topic page. Without limit or after the full legacy listing is returned.
+    SynthesisIfMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema: {type: string}
+      description: Quoted ETag from the topic read or Dream preview.
+  requestBodies:
+    Relations:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items]
+            properties:
+              items:
+                type: array
+                maxItems: 64
+                items: {$ref: '#/components/schemas/Relation'}
+    Topic:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/WriteTopic'}
+    Context:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: './openapi.yaml#/components/schemas/WriteContext'}
+  responses:
+    RelationSet:
+      description: Outgoing relations and their independent ETag.
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RelationSet'}
+    Observation:
+      description: A submitted observation without its optional original.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Observation'}
+    SynthesisProposal:
+      description: A proposed synthesis and the topic revision used to generate it.
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: {type: string}
+              proposal: {$ref: './openapi.yaml#/components/schemas/WriteSynthesis'}
+    TopicList:
+      description: Nonempty topic directories.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items]
+            properties:
+              next: {$ref: './openapi.yaml#/components/schemas/ID'}
+              items:
+                type: array
+                items: {$ref: './openapi.yaml#/components/schemas/TopicLink'}
+    Context:
+      description: Published context
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: './openapi.yaml#/components/schemas/Context'}
+    Original:
+      description: Original content
+      content:
+        text/plain:
+          schema: {type: string}
+  schemas:
+    Relation:
+      type: object
+      required: [type, target]
+      properties:
+        type: {type: string, maxLength: 64, description: A concise relation type.}
+        target: {$ref: './openapi.yaml#/components/schemas/Ref'}
+    RelationSet:
+      type: object
+      required: [items, version]
+      properties:
+        version: {type: string}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Relation'}
+    RelatedPage:
+      type: object
+      required: [items]
+      properties:
+        next: {type: integer, format: int64}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [type, direction, memory, path]
+            properties:
+              type: {type: string}
+              direction: {type: string, enum: [incoming, outgoing]}
+              memory: {$ref: './openapi.yaml#/components/schemas/Hit'}
+              path: {type: string}
+    Observation:
+      type: object
+      required: [id, text, action, has_original, created_at]
+      properties:
+        id: {$ref: './openapi.yaml#/components/schemas/ID'}
+        agent: {type: string}
+        session: {type: string}
+        source: {type: string}
+        text: {type: string}
+        occurred_at: {type: string}
+        action: {type: string, enum: [created, updated, kept, skipped]}
+        memory: {$ref: './openapi.yaml#/components/schemas/Ref'}
+        has_original: {type: boolean}
+        created_at: {type: string, format: date-time}
+    ObservationPage:
+      type: object
+      required: [items]
+      properties:
+        next: {type: integer, format: int64}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [id, excerpt, action, path, has_original, created_at]
+            properties:
+              id: {$ref: './openapi.yaml#/components/schemas/ID'}
+              agent: {type: string}
+              session: {type: string}
+              source: {type: string}
+              excerpt: {type: string}
+              occurred_at: {type: string}
+              action: {type: string}
+              path: {type: string}
+              has_original: {type: boolean}
+              created_at: {type: string, format: date-time}
+    MemoryRevision:
+      type: object
+      required: [version, text, updated_at, replaced_at]
+      properties:
+        version: {type: string}
+        title: {type: string}
+        text: {type: string}
+        source: {type: string}
+        updated_at: {type: string, format: date-time}
+        replaced_at: {type: string, format: date-time}
+    RevisionPage:
+      type: object
+      required: [items]
+      properties:
+        next: {type: integer, format: int64}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [version, excerpt, path, updated_at, replaced_at]
+            properties:
+              version: {type: string}
+              title: {type: string}
+              excerpt: {type: string}
+              path: {type: string}
+              updated_at: {type: string, format: date-time}
+              replaced_at: {type: string, format: date-time}
+    WriteTopic:
+      type: object
+      required: [title]
+      properties:
+        title: {type: string, description: Single line up to 96 UTF-8 bytes.}
+        description: {type: string, description: When to open this topic. Up to 192 UTF-8 bytes.}
+        keys:
+          type: array
+          maxItems: 64
+          items: {$ref: './openapi.yaml#/components/schemas/ID'}
+    MemoryDetails:
+      allOf:
+        - {$ref: './openapi.yaml#/components/schemas/Memory'}
+        - type: object
+          properties:
+            related: {$ref: '#/components/schemas/RelatedPage'}
+            sources: {$ref: '#/components/schemas/ObservationPage'}
+            history: {$ref: '#/components/schemas/RevisionPage'}

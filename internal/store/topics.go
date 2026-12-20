@@ -36,10 +36,7 @@ type TopicEdit struct {
 }
 
 func topicPath(ref Ref) string {
-	if ref.Project == "" {
-		return "/v1/topics/" + ref.Key
-	}
-	return "/v1/projects/" + ref.Project + "/topics/" + ref.Key
+	return projectPath(ref.Project) + "/topics/" + ref.Key
 }
 
 func startupMarkdown(result StartupContext) string {
@@ -104,7 +101,7 @@ func startupMarkdown(result StartupContext) string {
 			}
 		}
 		text.WriteString(entries.String())
-		fmt.Fprintf(&text, "\nShowing %d of %d projects. Browse the complete directory at %s.", shown, result.ProjectCount, result.ProjectIndex)
+		fmt.Fprintf(&text, "\nShowing %d of %d projects. Read /v1/context for project links and follow next for more.", shown, result.ProjectCount)
 	}
 	return strings.TrimSpace(text.String())
 }

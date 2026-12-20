@@ -62,7 +62,8 @@ func TestRememberPreservesSourcesAndRejectsStaleCandidates(t *testing.T) {
 	if got, err := s.ObservationOriginal(ctx, input.ID); err != nil || got != newOriginal {
 		t.Fatalf("new original lost: %q %v", got, err)
 	}
-	history, err := s.Revisions(ctx, ref, 0)
+	historyDetails, err := s.InspectMemory(ctx, ref, []string{"history"}, 0)
+	history := historyDetails.History
 	if err != nil || len(history.Items) != 1 || history.Items[0].Version != full.Version {
 		t.Fatalf("missing prior revision: %+v %v", history, err)
 	}
@@ -70,11 +71,13 @@ func TestRememberPreservesSourcesAndRejectsStaleCandidates(t *testing.T) {
 	if err != nil || prior.Text != full.Text || prior.Source != "codex:old" {
 		t.Fatalf("prior revision = %+v %v", prior, err)
 	}
-	list, err := s.MemoryObservations(ctx, ref, 0)
+	listDetails, err := s.InspectMemory(ctx, ref, []string{"sources"}, 0)
+	list := listDetails.Sources
 	if err != nil || len(list.Items) != 1 || list.Items[0].Source != input.Source || list.Items[0].OccurredAt != input.OccurredAt {
 		t.Fatalf("source trace = %+v %v", list, err)
 	}
-	links, err := s.Related(ctx, other, 0)
+	linksDetails, err := s.InspectMemory(ctx, other, []string{"related"}, 0)
+	links := linksDetails.Related
 	if err != nil || len(links.Items) != 1 || links.Items[0].Direction != "incoming" || links.Items[0].Memory.Ref != ref {
 		t.Fatalf("cross-project relation = %+v %v", links, err)
 	}
@@ -152,11 +155,13 @@ func TestRelationsAreBoundedCrossProjectAndVersioned(t *testing.T) {
 	if current.Version != saved.Version || len(current.Items) != 23 {
 		t.Fatal("invalid edit partially changed relation set")
 	}
-	first, err := s.Related(ctx, root, 0)
+	firstDetails, err := s.InspectMemory(ctx, root, []string{"related"}, 0)
+	first := firstDetails.Related
 	if err != nil || len(first.Items) != 20 || first.Next == 0 {
 		t.Fatalf("first page = %+v %v", first, err)
 	}
-	last, err := s.Related(ctx, root, first.Next)
+	lastDetails, err := s.InspectMemory(ctx, root, []string{"related"}, first.Next)
+	last := lastDetails.Related
 	if err != nil || len(last.Items) != 3 || last.Next != 0 {
 		t.Fatalf("last page = %+v %v", last, err)
 	}
@@ -240,7 +245,8 @@ func TestRememberCreateKeepSkipAndSourceDeletion(t *testing.T) {
 	if err != nil || kept.Action != "kept" || kept.Memory == nil || kept.Memory.Version != created.Memory.Version {
 		t.Fatalf("keep = %+v %v", kept, err)
 	}
-	sources, err := s.MemoryObservations(ctx, ref, 0)
+	sourcesDetails, err := s.InspectMemory(ctx, ref, []string{"sources"}, 0)
+	sources := sourcesDetails.Sources
 	if err != nil || len(sources.Items) != 2 {
 		t.Fatalf("sources = %+v %v", sources, err)
 	}

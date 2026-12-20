@@ -24,7 +24,7 @@ func TestSharedContextQueryAndOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := New(db, token, log, nil)
+	h := NewDeveloper(db, token, log, nil)
 	request := func(method, path, body, match string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -45,14 +45,14 @@ func TestSharedContextQueryAndOriginal(t *testing.T) {
 	t.Cleanup(func() { db.Close() })
 	pathMemory := "/v1/projects/memora/memories/fts"
 	request("GET", "/v1/context?project=memora", "", "", 200)
-	request("PUT", "/v1/context/global", `{"text":"Prefer small changes."}`, "", 200)
+	request("PUT", "/v1/projects/~/context", `{"text":"Prefer small changes."}`, "", 200)
 	input := `{"title":"全文检索的部署检查","text":"部署时检查 FTS5 构建选项。","source":"codex:run-1","original":"lowdensity-unique 原始日志"}`
 	m := request("PUT", pathMemory, input, "", 200)
 	if other := request("PUT", pathMemory, input, "", 200); other.Header().Get("ETag") != m.Header().Get("ETag") {
 		t.Fatal("identical write made a new version")
 	}
-	request("PUT", "/v1/context/projects/memora", `{"text":"Check FTS5 when deploying.","references":[{"project":"memora","key":"fts"}]}`, "", 200)
-	request("PUT", "/v1/context/projects/other", `{"text":"Other project only"}`, "", 200)
+	request("PUT", "/v1/projects/memora/context", `{"text":"Check FTS5 when deploying.","references":[{"project":"memora","key":"fts"}]}`, "", 200)
+	request("PUT", "/v1/projects/other/context", `{"text":"Other project only"}`, "", 200)
 	contextView := request("GET", "/v1/context?project=memora", "", "", 200).Body.String()
 	if !strings.Contains(contextView, "Prefer small") || !strings.Contains(contextView, "Check FTS5") || strings.Contains(contextView, "Other project") {
 		t.Fatalf("wrong startup context: %s", contextView)
@@ -92,13 +92,12 @@ func TestSharedContextQueryAndOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h = New(db, token, log, nil)
+	h = NewDeveloper(db, token, log, nil)
 	if got := request("GET", pathMemory, "", "", 200).Body.String(); !strings.Contains(got, "relational search") {
 		t.Fatalf("restart lost record: %s", got)
 	}
 	request("DELETE", pathMemory, "", "", 204)
 	request("GET", pathMemory, "", "", 404)
-	request("GET", "/v1/context/projects/memora", "", "", 404)
 	final := request("GET", "/v1/context?project=memora", "", "", 200)
 	var startup store.StartupContext
 	if err := json.Unmarshal(final.Body.Bytes(), &startup); err != nil || startup.Global == nil || startup.Project != nil {
@@ -118,7 +117,7 @@ func TestInvalidBodyAndDanglingReferenceDoNotPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	api := NewDeveloper(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	for _, test := range []struct {
 		body string
 		want int
@@ -129,7 +128,7 @@ func TestInvalidBodyAndDanglingReferenceDoNotPublish(t *testing.T) {
 		{`{"text":"dangling","references":[{"key":"missing"}]}`, 400},
 		{`{"text":"oversize ` + strings.Repeat("é", 1300) + `"}`, 400},
 	} {
-		req := httptest.NewRequest("PUT", "/v1/context/global", strings.NewReader(test.body))
+		req := httptest.NewRequest("PUT", "/v1/projects/~/context", strings.NewReader(test.body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, req)
@@ -149,7 +148,7 @@ func TestPublishTopicWithoutModelAndBrowseItsPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	api := NewDeveloper(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	send := func(method, path string, body []byte, etag string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, bytes.NewReader(body))
@@ -189,7 +188,7 @@ func TestPublishTopicWithoutModelAndBrowseItsPages(t *testing.T) {
 	if err := json.Unmarshal(next.Body.Bytes(), &page); err != nil || len(page.Entries) != 1 || page.Entries[0].Key != "key32" || page.Next != "" {
 		t.Fatalf("unexpected last page: %s (%v)", next.Body.String(), err)
 	}
-	send("PUT", "/v1/topics/workflow", raw, "", 400)
+	send("PUT", "/v1/projects/~/topics/workflow", raw, "", 400)
 	list := send("GET", "/v1/projects/memora/topics", nil, "", 200)
 	if !strings.Contains(list.Body.String(), path) {
 		t.Fatalf("missing topic in catalog: %s", list.Body.String())
@@ -244,7 +243,7 @@ func TestColdStartDiscoversProjectsWithoutKnowingCurrentScope(t *testing.T) {
 	var initial store.StartupContext
 	read("/v1/context", &initial)
 	if initial.Global == nil || initial.Project != nil || len(initial.Projects) != 32 || initial.ProjectCount != 52 ||
-		initial.ProjectIndex != "/v1/projects" || initial.Projects[0].Key != "preferences" ||
+		initial.Next != "/v1/context?after=work-30" || initial.Projects[0].Key != "preferences" ||
 		initial.Projects[0].Synopsis != "Context-only project" || !strings.Contains(initial.Markdown, "of 52 projects") {
 		t.Fatalf("unexpected discovery context: %+v", initial)
 	}
@@ -258,15 +257,12 @@ func TestColdStartDiscoversProjectsWithoutKnowingCurrentScope(t *testing.T) {
 	if len(selected.Projects) != 0 || len(selected.Topics) != 1 || selected.Topics[0].Key != "sqlite" {
 		t.Fatalf("opening route did not yield a focused context: %+v", selected)
 	}
-	var page, last store.ProjectPage
-	read(initial.ProjectIndex, &page)
-	if len(page.Items) != 50 || page.Next == "" {
-		t.Fatalf("unexpected first discovery page: %+v", page)
-	}
-	read(initial.ProjectIndex+"?after="+page.Next, &last)
-	if len(last.Items) != 2 || last.Items[1].Key != "work-50" || last.Next != "" {
+	var last store.StartupContext
+	read(initial.Next, &last)
+	if len(last.Projects) != 20 || last.Next != "" || last.Projects[19].Key != "work-50" {
 		t.Fatalf("unexpected final discovery page: %+v", last)
 	}
+	read(selected.Topics[0].Path, &store.Topic{})
 }
 
 func TestRelationEndpointsNavigateAcrossProjects(t *testing.T) {
@@ -275,7 +271,7 @@ func TestRelationEndpointsNavigateAcrossProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	api := NewDeveloper(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	call := func(method, path, body, tag string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -313,11 +309,11 @@ func TestRelationEndpointsNavigateAcrossProjects(t *testing.T) {
 	empty := call("GET", first+"/relations", "", "", 200)
 	linked := call("PUT", first+"/relations", `{"items":[{"type":"supports","target":{"project":"b","key":"evidence"}}]}`, empty.Header().Get("ETag"), 200)
 	call("PUT", first+"/relations", `{"items":[]}`, empty.Header().Get("ETag"), 412)
-	related := call("GET", second+"/related", "", "", 200)
+	related := call("GET", second+"?include=related", "", "", 200)
 	if !strings.Contains(related.Body.String(), `"direction":"incoming"`) || !strings.Contains(related.Body.String(), first) {
 		t.Fatalf("missing incoming relation: %s", related.Body.String())
 	}
-	call("GET", first+"/related?after=invalid", "", "", 400)
+	call("GET", first+"?include=related&after=invalid", "", "", 400)
 	call("PUT", first+"/relations", `{"items":[]}`, linked.Header().Get("ETag"), 200)
 }
 
@@ -333,7 +329,7 @@ func TestStartupShowsSmallCompleteProjectDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	startup, err := db.Startup(t.Context(), "")
+	startup, err := db.Startup(t.Context(), "", "")
 	if err != nil || startup.ProjectCount != 10 || len(startup.Projects) != 10 || !strings.Contains(startup.Markdown, "Showing 10 of 10 projects") {
 		t.Fatalf("incomplete directory: %+v %v", startup, err)
 	}
@@ -366,5 +362,71 @@ func TestServiceStatus(t *testing.T) {
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &status) != nil || len(status) != 2 || status["service"] != "memora" || status["llm_configured"] != tc.configured {
 			t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestDefaultAndDeveloperSurface(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "surface.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	basic := New(db, "", slog.Default(), nil)
+	dev := NewDeveloper(db, "", slog.Default(), nil)
+	call := func(h http.Handler, method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	const global = "/v1/projects/~/memories/item"
+	const topic = "/v1/projects/~/topics/t"
+	const local = "/v1/projects/local/memories/item"
+	for _, path := range []string{"/healthz", "/v1/projects", "/v1/memories/item", "/v1/topics/t", "/v1/context/global", local + "/revisions", local + "/observations", local + "/related"} {
+		call(dev, "GET", path, "", 404)
+	}
+	call(basic, "GET", "/v1/context?project=a&after=b", "", 400)
+	call(basic, "POST", "/v1/remember", `{"text":"test"}`, 503)
+	call(basic, "PUT", global, `{"text":"before","original":"private"}`, 200)
+	call(basic, "PUT", local, `{"text":"project"}`, 200)
+	call(basic, "PUT", global, `{"text":"after","original":"private"}`, 200)
+	for _, path := range []string{global + "/relations", global + "/original", "/v1/observations/id", "/v1/observations/id/original", "/v1/projects/~/topics"} {
+		call(basic, "GET", path, "", 404)
+	}
+	for _, path := range []string{global + "/relations", "/v1/projects/~/context", topic + "/synthesis"} {
+		call(basic, "PUT", path, "{}", 404)
+	}
+	call(basic, "DELETE", "/v1/observations/id", "", 404)
+	call(basic, "POST", topic+"/dream", "", 404)
+	call(basic, "PUT", topic, "{}", 405)
+	call(dev, "PUT", topic, `{"title":"Personal","keys":["item"]}`, 200)
+	if w := call(basic, "GET", topic, "", 200); !strings.Contains(w.Body.String(), global) {
+		t.Fatalf("unusable personal topic: %s", w.Body)
+	}
+	call(dev, "GET", global+"/original", "", 200)
+	call(basic, "GET", global+"?include=history", "", 400)
+	for _, q := range []string{"?include=history,history", "?include=sources,history&after=1", "?include=history&version=x", "?include=bad", "?after=1", "?version=x&version=y"} {
+		call(dev, "GET", global+q, "", 400)
+	}
+	w := call(dev, "GET", global+"?include=related,sources,history", "", 200)
+	var details store.MemoryDetails
+	if err := json.Unmarshal(w.Body.Bytes(), &details); err != nil || details.History == nil || len(details.History.Items) != 1 || details.Related == nil || details.Sources == nil || details.Text != "after" || w.Header().Get("ETag") != "" || strings.Contains(w.Body.String(), "private") {
+		t.Fatalf("unexpected expanded memory: %s", w.Body)
+	}
+	prior := details.History.Items[0].Path
+	call(basic, "GET", prior, "", 400)
+	if w := call(dev, "GET", prior, "", 200); !strings.Contains(w.Body.String(), "before") {
+		t.Fatal(w.Body.String())
+	}
+	call(dev, "DELETE", prior, "", 400)
+	call(basic, "GET", global, "", 200)
+	call(basic, "DELETE", global, "", 204)
+	if w := call(basic, "GET", local, "", 200); !strings.Contains(w.Body.String(), local) {
+		t.Fatal(w.Body.String())
 	}
 }
