@@ -4,6 +4,12 @@ Memora serves one user's memory across agents. A new conversation receives a sho
 
 The incoming organizer classifies changes, builds topic directories, and updates startup context. The manual Dream pass now supports preview, guarded publication, and invalidation of stale topic syntheses. Scheduling and directory cleanup are design extensions.
 
+## Shared memory review
+
+Manual Dream jobs select never-reviewed notes, changed versions, explicit relation neighbors invalidated by writes and notes due for monthly review. Deep mode bypasses these filters. Each call compares up to six candidates from one scope with up to four retained examples chosen by exact match, explicit links and topic membership. This bounds inference cost and cannot detect every semantic duplicate. Old age alone is insufficient evidence. Review state lives separately from content versions.
+
+The server persists the plan and distilled previews in SQLite. Publication checks versions in one transaction and rejects changing a proposed replacement in the same selection. Rewrites preserve originals and revision history. Archives drop directory membership, invalidate cited context and enqueue refresh. Restore queues classification again. A hard delete removes previews containing the erased note. Protect backups like the database.
+
 ## Read path
 
 The startup response continues to provide a short personal and project overview with topic routes. A topic can gain a short, optional synthesis with links to the records supporting it. An agent asking how a project deploys can read the current procedure and rationale together, then open a specific note or original record when it needs details.
@@ -16,9 +22,9 @@ Query remains the fallback when no route fits. A later ranking experiment can le
 
 The incoming write path continues to make distilled notes searchable immediately. The incremental organizer routes recent changes to topics, and updates the startup overview when the change affects standing guidance.
 
-A manually triggered Dream processes one topic in one scope at a time through `POST .../topics/{key}/dream`. Its input is the current topic synthesis and up to 20 existing notes from that directory, with previously cited keys and recent updates first. A later pass can consider relevant notes outside the directory. Use unprocessed changes, explicit corrections, and repeated guidance to prioritize evidence. Source records remain available by reference. Sending a source excerpt to the configured model can be considered separately when the integration explicitly opts in.
+The separate synthesis endpoint processes one topic in one scope at a time through `POST .../topics/{key}/dream`. Its input is the current topic synthesis and up to 20 existing notes from that directory, with previously cited keys and recent updates first. A later pass can consider relevant notes outside the directory. Use unprocessed changes, explicit corrections, and repeated guidance to prioritize evidence. Source records remain available by reference. Sending a source excerpt to the configured model can be considered separately when the integration explicitly opts in.
 
-The current Dream returns a versioned proposal with a topic synthesis and evidence references, or keeps the current synthesis. It can combine overlapping entries in the synthesis and flag a contradiction with both references. A future maintenance pass can also propose changes to membership. Future automatic maintenance could update directory membership and mark a note as superseded after an explicit correction. Query could then favor the current note and an exact read could still show the historical evidence and the replacement key. Erasure of underlying notes and original evidence remains an explicit write operation.
+Topic synthesis returns a versioned proposal with a topic synthesis and evidence references, or keeps the current synthesis. It can combine overlapping entries in the synthesis and flag a contradiction with both references. A future maintenance pass can also propose changes to membership. Future automatic maintenance could update directory membership and mark a note as superseded after an explicit correction. Query could then favor the current note and an exact read could still show the historical evidence and the replacement key. Erasure of underlying notes and original evidence remains an explicit write operation.
 
 | Evidence | Proposed behavior |
 | --- | --- |

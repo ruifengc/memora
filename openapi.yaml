@@ -127,6 +127,104 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Topic'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/topics:
+    parameters: [{$ref: '#/components/parameters/Project'}]
+    get:
+      operationId: listProjectTopics
+      parameters: [{$ref: '#/components/parameters/TopicAfter'}, {$ref: '#/components/parameters/TopicLimit'}]
+      responses:
+        '200': {$ref: '#/components/responses/TopicList'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/topics/{key}/dream:
+    parameters:
+      - {$ref: '#/components/parameters/Project'}
+      - {$ref: '#/components/parameters/Key'}
+    post:
+      operationId: previewProjectDream
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      responses:
+        '200': {$ref: '#/components/responses/SynthesisProposal'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/topics/{key}/synthesis:
+    parameters:
+      - {$ref: '#/components/parameters/Project'}
+      - {$ref: '#/components/parameters/Key'}
+    put:
+      operationId: publishProjectSynthesis
+      parameters: [{$ref: '#/components/parameters/SynthesisIfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WriteSynthesis'}
+      responses:
+        '200': {$ref: '#/components/responses/Topic'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/dream:
+    get:
+      operationId: listDreams
+      responses:
+        '200': {description: 'Up to 30 recent jobs without changes'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: startDream
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {project: {type: string}, key: {type: string}, mode: {type: string, enum: [incremental, deep]}}}
+      responses:
+        '200': {description: 'Job with id, state, done, total and changes'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/dream/{id}:
+    parameters: [{in: path, name: id, required: true, schema: {type: string}}]
+    get:
+      operationId: getDream
+      responses:
+        '200': {description: 'Job with id, state, done, total and changes'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/dream/{id}/publish:
+    parameters: [{in: path, name: id, required: true, schema: {type: string}}]
+    post:
+      operationId: publishDream
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [approved], properties: {approved: {type: array, items: {type: integer, minimum: 0}}}}
+      responses:
+        '200': {description: 'Job with id, state, done, total and changes'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/dream/{id}/cancel:
+    parameters: [{in: path, name: id, required: true, schema: {type: string}}]
+    post:
+      operationId: cancelDream
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200': {description: 'Cancelled'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/archives:
+    get:
+      operationId: listArchives
+      parameters: [{in: query, name: offset, schema: {type: integer, minimum: 0}}]
+      responses:
+        '200': {description: 'Up to 30 archived memories'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/restore:
+    post:
+      operationId: restoreMemory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [key, version], properties: {project: {type: string}, key: {type: string}, version: {type: string}}}
+      responses:
+        '200': {description: 'Restored'}
+        default: {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
@@ -157,6 +255,17 @@ components:
       in: header
       schema: {type: string, enum: ['*']}
       description: Publish only when no current representation exists.
+    TopicLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100}
+      description: Request a bounded topic page. Without limit or after the full legacy listing is returned.
+    SynthesisIfMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema: {type: string}
+      description: Quoted ETag from the topic read or Dream preview.
   requestBodies:
     Memory:
       required: true
@@ -192,6 +301,30 @@ components:
             required: [error]
             properties:
               error: {type: string}
+    SynthesisProposal:
+      description: A proposed synthesis and the topic revision used to generate it.
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: {type: string}
+              proposal: {$ref: '#/components/schemas/WriteSynthesis'}
+    TopicList:
+      description: Nonempty topic directories.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items]
+            properties:
+              next: {$ref: '#/components/schemas/ID'}
+              items:
+                type: array
+                items: {$ref: '#/components/schemas/TopicLink'}
   schemas:
     ID:
       type: string

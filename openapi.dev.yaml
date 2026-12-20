@@ -9,6 +9,18 @@ security:
   - {}
   - bearer: []
 paths:
+  /v1/restore:
+    $ref: './openapi.yaml#/paths/~1v1~1restore'
+  /v1/archives:
+    $ref: './openapi.yaml#/paths/~1v1~1archives'
+  /v1/dream/{id}/cancel:
+    $ref: './openapi.yaml#/paths/~1v1~1dream~1{id}~1cancel'
+  /v1/dream/{id}/publish:
+    $ref: './openapi.yaml#/paths/~1v1~1dream~1{id}~1publish'
+  /v1/dream/{id}:
+    $ref: './openapi.yaml#/paths/~1v1~1dream~1{id}'
+  /v1/dream:
+    $ref: './openapi.yaml#/paths/~1v1~1dream'
   /v1/status:
     $ref: './openapi.yaml#/paths/~1v1~1status'
   /v1/context:

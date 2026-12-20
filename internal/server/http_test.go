@@ -395,14 +395,15 @@ func TestDefaultAndDeveloperSurface(t *testing.T) {
 	call(basic, "PUT", global, `{"text":"before","original":"private"}`, 200)
 	call(basic, "PUT", local, `{"text":"project"}`, 200)
 	call(basic, "PUT", global, `{"text":"after","original":"private"}`, 200)
-	for _, path := range []string{global + "/relations", global + "/original", "/v1/observations/id", "/v1/observations/id/original", "/v1/projects/~/topics"} {
+	for _, path := range []string{global + "/relations", global + "/original", "/v1/observations/id", "/v1/observations/id/original"} {
 		call(basic, "GET", path, "", 404)
 	}
-	for _, path := range []string{global + "/relations", "/v1/projects/~/context", topic + "/synthesis"} {
+	for _, path := range []string{global + "/relations", "/v1/projects/~/context"} {
 		call(basic, "PUT", path, "{}", 404)
 	}
 	call(basic, "DELETE", "/v1/observations/id", "", 404)
-	call(basic, "POST", topic+"/dream", "", 404)
+	call(basic, "POST", topic+"/dream", "", 503)
+	call(basic, "GET", "/v1/projects/~/topics", "", 200)
 	call(basic, "PUT", topic, "{}", 405)
 	call(dev, "PUT", topic, `{"title":"Personal","keys":["item"]}`, 200)
 	if w := call(basic, "GET", topic, "", 200); !strings.Contains(w.Body.String(), global) {

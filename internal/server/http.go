@@ -52,6 +52,10 @@ func newHandler(db *store.Store, token string, logger *slog.Logger, organizer Or
 	mux.HandleFunc("POST /v1/query", api.query)
 	mux.HandleFunc("POST /v1/remember", api.remember)
 	mux.HandleFunc("GET /v1/context", api.startup)
+	mux.HandleFunc("GET "+projectRoute+"/topics", api.listTopics)
+	mux.HandleFunc("POST "+topicRoute+"/dream", api.dreamTopic)
+	mux.HandleFunc("PUT "+topicRoute+"/synthesis", api.putSynthesis)
+	api.registerDream(mux)
 	if developer {
 		api.registerDeveloper(mux)
 	}
@@ -80,10 +84,7 @@ func (a API) registerDeveloper(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+memoryRoute+"/original", a.original)
 	mux.HandleFunc("GET "+memoryRoute+"/relations", a.relations)
 	mux.HandleFunc("PUT "+memoryRoute+"/relations", a.putRelations)
-	mux.HandleFunc("GET "+projectRoute+"/topics", a.listTopics)
 	mux.HandleFunc("PUT "+topicRoute, a.putTopic)
-	mux.HandleFunc("POST "+topicRoute+"/dream", a.dreamTopic)
-	mux.HandleFunc("PUT "+topicRoute+"/synthesis", a.putSynthesis)
 	mux.HandleFunc("PUT "+projectRoute+"/context", a.putContext)
 	mux.HandleFunc("GET /v1/observations/{id}", a.observation)
 	mux.HandleFunc("DELETE /v1/observations/{id}", a.deleteObservation)

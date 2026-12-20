@@ -284,3 +284,44 @@ func TestOrganizerKeepsStableContextAndRoutesCorrectedProjectMemory(t *testing.T
 		t.Fatalf("deleted member remains in topic: %+v", topic)
 	}
 }
+
+func TestReviewBatch(t *testing.T) {
+	ctx := t.Context()
+	db, e := store.Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), "obsolete-example") || strings.Contains(string(body), "secret-marker") {
+			t.Error("unexpected evidence")
+		}
+		content, _ := json.Marshal(`{"changes":[{"key":"example","action":"archive","reason":"temporary"}]}`)
+		fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%s}}]}`, content)
+	}))
+	defer provider.Close()
+	model, e := adapters.NewOpenAI(adapters.OpenAISettings{BaseURL: provider.URL, Model: "fixture", DisableTools: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	worker, e := New(db, model, slog.Default())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer worker.Close()
+	secret := "secret-marker"
+	_, e = db.PutMemory(ctx, store.Ref{Key: "example"}, store.WriteMemory{Text: "obsolete-example", Original: &secret}, store.Condition{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	j, e := db.StartDream(ctx, store.DreamRequest{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	worker.reviewBatch(ctx)
+	j, e = db.Dream(ctx, j.ID)
+	if e != nil || j.State != "ready" || len(j.Changes) != 1 {
+		t.Fatal(j, e)
+	}
+}

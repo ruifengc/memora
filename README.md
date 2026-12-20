@@ -60,7 +60,7 @@ flowchart TD
     M -->|explore in dev mode| L["Follow related memories one hop"]
 ```
 
-When the project is unknown, start with `GET /v1/context` and follow a project link. Reading and searching work without an LLM. In developer mode the optional [Dream preview](#dream-over-an-existing-topic) summarizes one topic on request and requires a separate publication step.
+When the project is unknown, start with `GET /v1/context` and follow a project link. Reading and searching work without an LLM. The optional [Dream preview](#dream-over-an-existing-topic) summarizes one topic on request and requires a separate publication step.
 
 ## Run
 
@@ -73,7 +73,7 @@ Building requires Go 1.26 or newer. The executable includes SQLite. The default 
 
 ## Default API
 
-The default server has six paths and eight operations. Clients can follow links returned by context, topics and search. Use a stable project ID across clients. In **URL paths**, `~` stands for personal memory, so a personal note lives at `/v1/projects/~/memories/{key}`. In JSON, personal scope remains the empty string.
+Clients can follow links returned by context, topics and search. Use a stable project ID across clients. In **URL paths**, `~` stands for personal memory, so a personal note lives at `/v1/projects/~/memories/{key}`. In JSON, personal scope remains the empty string.
 
 | Method | Path | When to use it |
 | --- | --- | --- |
@@ -145,16 +145,25 @@ At session start, inject the `markdown` returned by `context`. If the project is
 
 ## Developer mode
 
-Start with `./memora -dev -db ./memora.db` to enable the [full API](openapi.dev.yaml). Its 19 operations include all eight default operations. This flag applies to the entire instance. All authenticated clients gain the additional access, including original records and manual publication. Use a trusted local environment. The flag leaves authentication, background refresh and the database format unchanged.
+Start with `./memora -dev -db ./memora.db` to enable the [full API](openapi.dev.yaml). This flag applies to the entire instance. All authenticated clients gain the additional access, including original records and manual publication. Use a trusted local environment. The flag leaves authentication, background refresh and the database format unchanged.
 
 - **Inspect a note.** Append `?include=related,sources,history` to its GET path. Each requested page holds up to 20 entries from one read snapshot. Continue one page at a time with `?include=history&after=123` using its numeric `next`. Follow a revision's `path` or use `?version=...` alone. Only plain reads return the note ETag.
 - **Check evidence.** Append `/original` to a note or observation path for plain text. Read or delete individual observations at `/v1/observations/{id}`.
 - **Maintain links.** GET or PUT the note's `/relations` to read or replace outgoing edges using their own ETag. Expanded reads show both directions.
-- **Manage directories.** Under `/v1/projects/{project}`, GET `topics`, PUT `topics/{key}` or PUT `context`. The startup response includes the current snapshot version for conditional publication.
+- **Manage directories.** Under `/v1/projects/{project}`, PUT `topics/{key}` or PUT `context`. The startup response includes the current snapshot version for conditional publication.
 
 ### Migrating existing clients
 
 This change removes old routes in both modes. Replace `/healthz` with `GET /v1/status` (200 JSON). Replace `/v1/projects` with the paged `projects` in `GET /v1/context`. Prefix personal memory and topic paths with `/v1/projects/~/` in place of `/v1/`. Read snapshots from startup context. Move manual snapshot writes and inspection to developer mode using the paths above. Replace the former `/related`, `/observations` and `/revisions` note subpaths with the corresponding `include` fields.
+
+### Review shared memory with Dream
+
+Back up the SQLite database before upgrading. Schema 5 migrates on first open and older builds cannot open it. A configured service model is required to start a review. Topic listing, synthesis preview and guarded synthesis publication are also available on the default server.
+
+1. Send JSON `{}` to `POST /v1/dream` for incremental review across personal and project memory, including uncategorized notes. Use `{"project":""}` for personal only or `{"project":"reports","key":"deploy","mode":"deep"}` for a complete topic pass. Omit key to review a project.
+2. Read `GET /v1/dream/{id}` until ready. Inspect changes, including before, reason, replacement text and any cited evidence. Only one job can run. Restart resumes at the last completed batch. POST `{}` to its `/cancel` endpoint to discard pending work. An in-flight model call may finish. GET `/v1/dream` lists the last 30 jobs.
+3. After confirmation POST `{"approved":[0,2]}` to `/v1/dream/{id}/publish` to accept changes at those zero-based positions. Use [] to record unchanged notes only. Unselected proposals remain eligible. On 412 rerun against fresh evidence. No candidates means immediate completion.
+4. Archive and supersede hide notes from normal reads and recall. Browse `GET /v1/archives?offset=0` in pages of 30. POST project, key and archived version as JSON to `/v1/restore` to return a note to active memory and queue reindexing. Archived keys remain reserved. Explicit deletion remains permanent.
 
 ### Dream over an existing topic
 
