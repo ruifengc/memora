@@ -15,6 +15,21 @@ paths:
       responses:
         '204': {description: Running}
         '401': {$ref: '#/components/responses/Error'}
+  /v1/status:
+    get:
+      operationId: getServiceStatus
+      responses:
+        '200':
+          description: Startup configuration only. No provider request is made.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, llm_configured]
+                properties:
+                  service: {type: string, enum: [memora]}
+                  llm_configured: {type: boolean}
+        '401': {$ref: '#/components/responses/Error'}
   /v1/context:
     get:
       operationId: getStartupContext
@@ -22,7 +37,7 @@ paths:
         - {name: project, in: query, required: false, schema: {type: string}}
       responses:
         '200':
-          description: Latest published snapshots
+          description: Latest published snapshots or global context with project routes.
           content:
             application/json:
               schema:
@@ -30,10 +45,39 @@ paths:
                 properties:
                   global: {$ref: '#/components/schemas/Context'}
                   project: {$ref: '#/components/schemas/Context'}
+                  projects:
+                    type: array
+                    maxItems: 32
+                    items: {$ref: '#/components/schemas/ProjectLink'}
+                  project_index: {type: string, description: Path to the full project directory.}
+                  project_count: {type: integer, minimum: 0, description: Total number of discoverable projects.}
                   markdown: {type: string, description: Ready-to-inject startup context with topic routes.}
                   topics:
                     type: array
                     items: {$ref: '#/components/schemas/TopicLink'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects:
+    get:
+      operationId: listProjects
+      parameters:
+        - name: after
+          in: query
+          schema: {$ref: '#/components/schemas/ID'}
+          description: Use the previous response's next key.
+      responses:
+        '200':
+          description: A page of projects with stored memory.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: '#/components/schemas/ProjectLink'}
+                  next: {$ref: '#/components/schemas/ID'}
         default: {$ref: '#/components/responses/Error'}
   /v1/context/global:
     get:
@@ -128,9 +172,132 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Original'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/memories/{key}/relations:
+    parameters: [{$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getGlobalMemoryRelations
+      responses:
+        '200': {$ref: '#/components/responses/RelationSet'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: putGlobalMemoryRelations
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/Relations'}
+      responses:
+        '200': {$ref: '#/components/responses/RelationSet'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}/relations:
+    parameters: [{$ref: '#/components/parameters/Project'}, {$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getProjectMemoryRelations
+      responses:
+        '200': {$ref: '#/components/responses/RelationSet'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: putProjectMemoryRelations
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/Relations'}
+      responses:
+        '200': {$ref: '#/components/responses/RelationSet'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/memories/{key}/related:
+    parameters: [{$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getGlobalRelatedMemories
+      parameters: [{$ref: '#/components/parameters/AfterCursor'}]
+      responses:
+        '200': {$ref: '#/components/responses/RelatedPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}/related:
+    parameters: [{$ref: '#/components/parameters/Project'}, {$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getProjectRelatedMemories
+      parameters: [{$ref: '#/components/parameters/AfterCursor'}]
+      responses:
+        '200': {$ref: '#/components/responses/RelatedPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/memories/{key}/observations:
+    parameters: [{$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getGlobalMemoryObservations
+      parameters: [{$ref: '#/components/parameters/AfterCursor'}]
+      responses:
+        '200': {$ref: '#/components/responses/ObservationPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}/observations:
+    parameters: [{$ref: '#/components/parameters/Project'}, {$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getProjectMemoryObservations
+      parameters: [{$ref: '#/components/parameters/AfterCursor'}]
+      responses:
+        '200': {$ref: '#/components/responses/ObservationPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/memories/{key}/revisions:
+    parameters: [{$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getGlobalMemoryRevisions
+      parameters: [{$ref: '#/components/parameters/AfterCursor'}]
+      responses:
+        '200': {$ref: '#/components/responses/RevisionPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}/revisions:
+    parameters: [{$ref: '#/components/parameters/Project'}, {$ref: '#/components/parameters/Key'}]
+    get:
+      operationId: getProjectMemoryRevisions
+      parameters: [{$ref: '#/components/parameters/AfterCursor'}]
+      responses:
+        '200': {$ref: '#/components/responses/RevisionPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/memories/{key}/revisions/{version}:
+    parameters: [{$ref: '#/components/parameters/Key'}, {$ref: '#/components/parameters/Version'}]
+    get:
+      operationId: getGlobalMemoryRevision
+      responses:
+        '200': {$ref: '#/components/responses/MemoryRevision'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/projects/{project}/memories/{key}/revisions/{version}:
+    parameters: [{$ref: '#/components/parameters/Project'}, {$ref: '#/components/parameters/Key'}, {$ref: '#/components/parameters/Version'}]
+    get:
+      operationId: getProjectMemoryRevision
+      responses:
+        '200': {$ref: '#/components/responses/MemoryRevision'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/observations/{id}:
+    parameters: [{$ref: '#/components/parameters/ObservationID'}]
+    get:
+      operationId: getObservation
+      responses:
+        '200': {$ref: '#/components/responses/Observation'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteObservation
+      responses:
+        '204': {description: Deleted or already absent}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/observations/{id}/original:
+    parameters: [{$ref: '#/components/parameters/ObservationID'}]
+    get:
+      operationId: getObservationOriginal
+      responses:
+        '200': {$ref: '#/components/responses/Original'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/remember:
+    post:
+      operationId: remember
+      description: Model-assisted integration with optional indexed navigation. Original source text is never sent to the model.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RememberInput'}
+      responses:
+        '200': {$ref: '#/components/responses/RememberResult'}
+        '503': {description: No model configured}
+        default: {$ref: '#/components/responses/Error'}
   /v1/topics:
     get:
       operationId: listGlobalTopics
+      parameters: [{$ref: '#/components/parameters/TopicAfter'}, {$ref: '#/components/parameters/TopicLimit'}]
       responses:
         '200': {$ref: '#/components/responses/TopicList'}
         default: {$ref: '#/components/responses/Error'}
@@ -138,6 +305,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/Project'}]
     get:
       operationId: listProjectTopics
+      parameters: [{$ref: '#/components/parameters/TopicAfter'}, {$ref: '#/components/parameters/TopicLimit'}]
       responses:
         '200': {$ref: '#/components/responses/TopicList'}
         default: {$ref: '#/components/responses/Error'}
@@ -265,11 +433,31 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/ID'}
+    ObservationID:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/ID'}
+    Version:
+      name: version
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/ID'}
+    AfterCursor:
+      name: after
+      in: query
+      schema: {type: integer, format: int64, minimum: 0}
+      description: Use the previous page's next cursor.
     TopicAfter:
       name: after
       in: query
       schema: {$ref: '#/components/schemas/ID'}
       description: Read the next page using the previous response's next value.
+    TopicLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100}
+      description: Request a bounded topic page. Without limit or after the full legacy listing is returned.
     IfMatch:
       name: If-Match
       in: header
@@ -287,6 +475,18 @@ components:
       schema: {type: string, enum: ['*']}
       description: Publish only when no current representation exists.
   requestBodies:
+    Relations:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [items]
+            properties:
+              items:
+                type: array
+                maxItems: 64
+                items: {$ref: '#/components/schemas/Relation'}
     Topic:
       required: true
       content:
@@ -303,6 +503,43 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/WriteContext'}
   responses:
+    RelationSet:
+      description: Outgoing relations and their independent ETag.
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RelationSet'}
+    RelatedPage:
+      description: One bounded page of incoming and outgoing relations.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RelatedPage'}
+    Observation:
+      description: A submitted observation without its optional original.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Observation'}
+    ObservationPage:
+      description: A page of sources associated with a memory.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ObservationPage'}
+    RevisionPage:
+      description: A page of previous distilled memory versions.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RevisionPage'}
+    MemoryRevision:
+      description: A previous distilled memory version.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MemoryRevision'}
+    RememberResult:
+      description: The action and current memory, when a memory was selected.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RememberResult'}
     SynthesisProposal:
       description: A proposed synthesis and the topic revision used to generate it.
       headers:
@@ -323,6 +560,7 @@ components:
             type: object
             required: [items]
             properties:
+              next: {$ref: '#/components/schemas/ID'}
               items:
                 type: array
                 items: {$ref: '#/components/schemas/TopicLink'}
@@ -371,6 +609,124 @@ components:
       properties:
         project: {$ref: '#/components/schemas/ID'}
         key: {$ref: '#/components/schemas/ID'}
+    Relation:
+      type: object
+      required: [type, target]
+      properties:
+        type: {type: string, maxLength: 64, description: A concise relation type.}
+        target: {$ref: '#/components/schemas/Ref'}
+    RelationSet:
+      type: object
+      required: [items, version]
+      properties:
+        version: {type: string}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Relation'}
+    RelatedPage:
+      type: object
+      required: [items]
+      properties:
+        next: {type: integer, format: int64}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [type, direction, memory, path]
+            properties:
+              type: {type: string}
+              direction: {type: string, enum: [incoming, outgoing]}
+              memory: {$ref: '#/components/schemas/Hit'}
+              path: {type: string}
+    RememberInput:
+      type: object
+      required: [text]
+      properties:
+        id: {allOf: [{$ref: '#/components/schemas/ID'}], description: Stable idempotency key; generated if omitted.}
+        agent: {type: string, description: Agent name used with session to find previous captures.}
+        session: {type: string, description: Upstream session identifier.}
+        project: {type: string, description: Limits all Remember writes to this project. Empty selects personal memory. Omission allows automatic routing.}
+        title: {type: string}
+        text: {type: string, description: Proposed observation; maximum 12,000 UTF-8 bytes.}
+        source: {type: string}
+        occurred_at: {type: string, description: Source-provided date or RFC3339 timestamp.}
+        original: {type: string, description: Optional original; excluded from model input and search.}
+        candidates:
+          type: array
+          maxItems: 8
+          items: {$ref: '#/components/schemas/Ref'}
+    RememberResult:
+      type: object
+      required: [id, action]
+      properties:
+        id: {$ref: '#/components/schemas/ID'}
+        action: {type: string, enum: [created, updated, kept, skipped]}
+        memory: {$ref: '#/components/schemas/Memory'}
+    Observation:
+      type: object
+      required: [id, text, action, has_original, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/ID'}
+        agent: {type: string}
+        session: {type: string}
+        source: {type: string}
+        text: {type: string}
+        occurred_at: {type: string}
+        action: {type: string, enum: [created, updated, kept, skipped]}
+        memory: {$ref: '#/components/schemas/Ref'}
+        has_original: {type: boolean}
+        created_at: {type: string, format: date-time}
+    ObservationPage:
+      type: object
+      required: [items]
+      properties:
+        next: {type: integer, format: int64}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [id, excerpt, action, path, has_original, created_at]
+            properties:
+              id: {$ref: '#/components/schemas/ID'}
+              agent: {type: string}
+              session: {type: string}
+              source: {type: string}
+              excerpt: {type: string}
+              occurred_at: {type: string}
+              action: {type: string}
+              path: {type: string}
+              has_original: {type: boolean}
+              created_at: {type: string, format: date-time}
+    MemoryRevision:
+      type: object
+      required: [version, text, updated_at, replaced_at]
+      properties:
+        version: {type: string}
+        title: {type: string}
+        text: {type: string}
+        source: {type: string}
+        updated_at: {type: string, format: date-time}
+        replaced_at: {type: string, format: date-time}
+    RevisionPage:
+      type: object
+      required: [items]
+      properties:
+        next: {type: integer, format: int64}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [version, excerpt, path, updated_at, replaced_at]
+            properties:
+              version: {type: string}
+              title: {type: string}
+              excerpt: {type: string}
+              path: {type: string}
+              updated_at: {type: string, format: date-time}
+              replaced_at: {type: string, format: date-time}
     WriteMemory:
       type: object
       required: [text]
@@ -391,6 +747,10 @@ components:
             has_original: {type: boolean}
             version: {type: string}
             updated_at: {type: string, format: date-time}
+            path: {type: string, description: Relative path to this memory.}
+            related_path: {type: string, description: Relative path to related memories.}
+            sources_path: {type: string, description: Relative path to submitted observations.}
+            history_path: {type: string, description: Relative path to previous distilled versions.}
     Hit:
       allOf:
         - {$ref: '#/components/schemas/Ref'}
@@ -401,6 +761,7 @@ components:
             excerpt: {type: string}
             source: {type: string}
             has_original: {type: boolean}
+            path: {type: string, description: Relative path to read this memory.}
     WriteContext:
       type: object
       required: [text]
@@ -476,3 +837,18 @@ components:
           required: [updated_at]
           properties:
             updated_at: {type: string, format: date-time}
+    ProjectLink:
+      type: object
+      required: [key, context_path]
+      properties:
+        key: {$ref: '#/components/schemas/ID'}
+        context_path: {type: string, description: Relative path to read this project's startup context.}
+        synopsis: {type: string, description: Bounded excerpt of the published project context.}
+        topic_titles:
+          type: array
+          maxItems: 2
+          items: {type: string}
+        topics:
+          type: array
+          maxItems: 2
+          items: {$ref: '#/components/schemas/TopicLink'}

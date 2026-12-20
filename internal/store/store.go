@@ -53,6 +53,10 @@ type Memory struct {
 	HasOriginal bool      `json:"has_original"`
 	Version     string    `json:"version"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	Path        string    `json:"path"`
+	RelatedPath string    `json:"related_path"`
+	SourcesPath string    `json:"sources_path"`
+	HistoryPath string    `json:"history_path"`
 }
 
 type WriteContext struct {
@@ -69,10 +73,13 @@ type Context struct {
 }
 
 type StartupContext struct {
-	Global   *Context    `json:"global,omitempty"`
-	Project  *Context    `json:"project,omitempty"`
-	Topics   []TopicLink `json:"topics,omitempty"`
-	Markdown string      `json:"markdown,omitempty"`
+	Projects     []ProjectLink `json:"projects,omitempty"`
+	ProjectIndex string        `json:"project_index,omitempty"`
+	ProjectCount int           `json:"project_count,omitempty"`
+	Global       *Context      `json:"global,omitempty"`
+	Project      *Context      `json:"project,omitempty"`
+	Topics       []TopicLink   `json:"topics,omitempty"`
+	Markdown     string        `json:"markdown,omitempty"`
 }
 
 type Condition struct {
@@ -88,6 +95,9 @@ var schemaV2 string
 
 //go:embed schema_v3.sql
 var schemaV3 string
+
+//go:embed schema_v4.sql
+var schemaV4 string
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	absolute, err := filepath.Abs(path)
@@ -129,8 +139,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			}
 			fallthrough
 		case 2:
-			_, err = tx.ExecContext(ctx, schemaV3+"\nPRAGMA user_version=3;")
+			_, err = tx.ExecContext(ctx, schemaV3)
+			if err != nil {
+				break
+			}
+			fallthrough
 		case 3:
+			_, err = tx.ExecContext(ctx, schemaV4+"\nPRAGMA user_version=4;")
+		case 4:
 		default:
 			err = fmt.Errorf("unsupported database schema version %d", version)
 		}
@@ -193,7 +209,9 @@ func compare(current string, condition Condition) error {
 
 type scanner interface{ Scan(...any) error }
 
-const memoryColumns = "m.project, m.key, m.title, m.text, m.source, m.original IS NOT NULL, m.version, m.updated_at"
+const memoryColumns = `m.project, m.key, m.title, m.text, m.source,
+	(m.original IS NOT NULL OR EXISTS (SELECT 1 FROM observations o WHERE o.memory_id=m.id AND o.original IS NOT NULL)),
+	m.version, m.updated_at`
 
 func scanMemory(row scanner) (Memory, error) {
 	var m Memory
@@ -203,6 +221,10 @@ func scanMemory(row scanner) (Memory, error) {
 		return Memory{}, ErrNotFound
 	}
 	m.UpdatedAt = time.UnixMilli(timestamp).UTC()
+	m.Path = memoryPath(m.Ref)
+	m.RelatedPath = m.Path + "/related"
+	m.SourcesPath = m.Path + "/observations"
+	m.HistoryPath = m.Path + "/revisions"
 	return m, err
 }
 
@@ -219,9 +241,20 @@ func (s *Store) PutMemory(ctx context.Context, ref Ref, input WriteMemory, condi
 		return Memory{}, err
 	}
 	defer tx.Rollback()
+	result, err := putMemory(ctx, tx, ref, input, condition)
+	if err != nil {
+		return Memory{}, err
+	}
+	return result, tx.Commit()
+}
+
+func putMemory(ctx context.Context, tx *sql.Tx, ref Ref, input WriteMemory, condition Condition) (Memory, error) {
+	if err := validateWrite(ref, input); err != nil {
+		return Memory{}, err
+	}
 	var current string
 	var sameMemory, sameOriginal bool
-	err = tx.QueryRowContext(ctx, `SELECT version, title=? AND text=? AND source=?, original IS ?
+	err := tx.QueryRowContext(ctx, `SELECT version, title=? AND text=? AND source=?, original IS ?
 		FROM memories WHERE project=? AND key=?`, input.Title, input.Text, input.Source, input.Original, ref.Project, ref.Key).Scan(&current, &sameMemory, &sameOriginal)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Memory{}, err
@@ -255,7 +288,7 @@ func (s *Store) PutMemory(ctx context.Context, ref Ref, input WriteMemory, condi
 	if err != nil {
 		return Memory{}, err
 	}
-	return result, tx.Commit()
+	return result, nil
 }
 
 func (s *Store) GetMemory(ctx context.Context, ref Ref) (Memory, error) {
@@ -270,7 +303,11 @@ func (s *Store) GetOriginal(ctx context.Context, ref Ref) (string, error) {
 		return "", ErrInvalid
 	}
 	var original string
-	err := s.db.QueryRowContext(ctx, `SELECT original FROM memories WHERE project=? AND key=? AND original IS NOT NULL`, ref.Project, ref.Key).Scan(&original)
+	err := s.db.QueryRowContext(ctx, `SELECT coalesce(m.original,
+		(SELECT o.original FROM observations o WHERE o.memory_id=m.id AND o.original IS NOT NULL
+		 ORDER BY o.created_at DESC,o.id DESC LIMIT 1))
+		FROM memories m WHERE m.project=? AND m.key=? AND
+		(m.original IS NOT NULL OR EXISTS(SELECT 1 FROM observations o WHERE o.memory_id=m.id AND o.original IS NOT NULL))`, ref.Project, ref.Key).Scan(&original)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}

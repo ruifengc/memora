@@ -2,6 +2,66 @@
 
 Memora shares project knowledge and personal preferences across one user's agents. Each new conversation can inject a short startup context with links to topic directories. Agents follow a known topic to its distilled memories, search when the right route is unclear, and open originals when they need evidence.
 
+## How memory works
+
+Suppose one agent records “Use UTC for exports” in project `reports`. A second agent can find that decision as soon as the write commits. Later, the organizer may add it to a topic or include it in the next session's overview. Both agents use the same Memora instance and the same project ID.
+
+### 1. What SQLite stores
+
+A memory is the current distilled note, identified by project and key. An empty project holds personal memory. A topic groups notes within one scope. A relation can connect notes across projects.
+
+```mermaid
+flowchart TD
+    O["Observations and optional originals"] -->|support| M["Current memory"]
+    M -->|title and text| F["FTS5 search index"]
+    M -->|previous content| H["Revision history"]
+    M -->|directed relation| N["Another memory"]
+    T["Topic directory"] -->|lists| M
+    C["Startup snapshot"] -->|may cite| M
+    S["Published topic synthesis"] -->|cites a version of| M
+```
+
+A note can also have a direct original. Originals, observation text and old revisions stay out of the search index. A client can fetch them separately to check a decision or trace a correction. Deleting the note also deletes its linked observations and revisions.
+
+### 2. How a write becomes searchable
+
+Use `PUT` when the client knows the key and the complete replacement text. Use `POST /v1/remember` when the client wants the shared model to decide how an observation fits. The client decides what to submit.
+
+```mermaid
+flowchart TD
+    A["POST /v1/remember"] --> B["Review candidates and topic links"]
+    B -->|possible match| I["Read the full candidate"]
+    I -->|update| W["Write current note"]
+    I -->|distinct fact| W
+    B -->|create| W
+    B -->|skip| R["Save receipt and optional original"]
+    I -->|keep| K["Attach source to existing note"]
+    D["PUT by project and key"] --> W
+    W -->|distilled content changes| X["Update search and queue refresh in one transaction"]
+    X -->|shared model enabled| Y["Refresh topics and startup context as needed"]
+```
+
+For example, a correction from UTC to local time can update the same key. The previous text remains in history. Memora withholds a startup snapshot that explicitly cited the changed note until a replacement is published. Search already sees the correction while refresh is pending.
+
+### 3. How a new session finds a decision
+
+```mermaid
+flowchart TD
+    A["GET /v1/context?project=reports"] --> B["Inject returned Markdown"]
+    B --> C{"Enough information?"}
+    C -->|yes| Z["Use the decision"]
+    C -->|no| D{"Relevant topic?"}
+    D -->|yes| T["Open topic and read synthesis if available"]
+    D -->|unclear| Q["POST /v1/query for excerpts"]
+    T -->|follow key| M["Read current memory"]
+    Q -->|follow hit| M
+    M --> Z
+    M -->|verify| E["Open observations, originals or revisions"]
+    M -->|explore| L["Follow related memories one hop"]
+```
+
+When the project is unknown, start with `GET /v1/context` and follow a project link. Reading and searching work without an LLM. The optional [Dream preview](#dream-over-an-existing-topic) summarizes one topic on request and requires a separate publication step.
+
 ## Run
 
 ```sh
@@ -31,30 +91,67 @@ curl -sS 'http://127.0.0.1:8787/v1/context?project=memora'
 
 | API | Behavior |
 | --- | --- |
-| `GET /v1/context?project={project}` | Read global and project snapshots, topic links, and ready-to-inject `markdown`. Each snapshot holds up to 2,400 UTF-8 bytes. Absent snapshots are omitted. |
+| `GET /v1/context` | Read global memory and a small project directory with project summaries, topic titles and context paths. The `project_index` link leads to the full project list; `project_count` indicates how much exists. |
+| `GET /v1/context?project={project}` | Read global and selected project snapshots, topic links, and ready-to-inject `markdown`. Each snapshot holds up to 2,400 UTF-8 bytes. Absent snapshots are omitted. |
+| `GET /v1/projects` | Discover projects with memories, topics, or a published snapshot. Pass the returned `next` value as `after` to continue. |
 | `GET /v1/context/global`, `GET /v1/context/projects/{project}` | Read an individual snapshot and its ETag. |
 | `PUT /v1/context/global`, `PUT /v1/context/projects/{project}` | Replace a snapshot with `text` and optional same-scope `references`. |
-| `GET /v1/topics`, `GET /v1/projects/{project}/topics` | Browse nonempty topic directories and get their paths. |
+| `GET /v1/topics`, `GET /v1/projects/{project}/topics` | Browse nonempty topic directories and get their paths. Supply `limit` for a bounded page and use `next` as `after` to continue. |
 | `GET /v1/topics/{key}`, `GET /v1/projects/{project}/topics/{key}` | Read one topic directory and its memory keys, without searching. Pass the returned `next` value as `after` to continue. |
 | `PUT /v1/topics/{key}`, `PUT /v1/projects/{project}/topics/{key}` | Publish a topic with a short `title`, a `description` explaining when to open it, and same-scope memory `keys`. An empty list clears the directory. |
 | `PUT /v1/memories/{key}`, `PUT /v1/projects/{project}/memories/{key}` | Create or fully replace a global or project memory. The latest value becomes searchable on commit. |
 | `GET /v1/memories/{key}`, `GET /v1/projects/{project}/memories/{key}` | Read the distilled text and metadata. Append `/original` for the optional original as plain text. |
+| `GET` / `PUT /v1[/projects/{project}]/memories/{key}/relations` | Read or replace directed relations from a memory. Targets may belong to any project. The relation set has its own ETag. |
+| `GET /v1[/projects/{project}]/memories/{key}/related` | Follow outgoing and incoming relations one hop. Pass `next` as `after` to continue. |
+| `GET /v1[/projects/{project}]/memories/{key}/revisions` | Browse previous distilled versions, then follow a returned path to read one version. |
+| `GET /v1[/projects/{project}]/memories/{key}/observations` | Browse the sources submitted through `remember`. |
+| `GET` / `DELETE /v1/observations/{id}` | Read or remove one submitted source. Append `/original` to read its optional original as plain text. |
+| `POST /v1/remember` | With a configured model, integrate a submitted observation into memory or decide it is not durable. |
 | `DELETE /v1/memories/{key}`, `DELETE /v1/projects/{project}/memories/{key}` | Delete a memory and remove it from search. Remove topic links to it immediately. Startup snapshots explicitly citing revised or deleted memories are withheld until republished. |
 | `POST /v1/query` | Return bounded excerpts. Set `project` to search one project or to `""` for global entries. Omit it to search everything. Omit `query` to browse recent items. |
 
-The key and project are stable identifiers chosen by the integration. Use the same project ID in each agent. Write operations accept the returned ETag as `If-Match`, or `If-None-Match: *` to create only. A stale condition returns `412`. Memory writes replace the whole record, including the optional original.
+The key and project are stable identifiers chosen by the integration. Use the same project ID in each agent. Memory and search results include relative paths; exact memory reads also expose paths to related memories, sources and history. Write operations accept the returned ETag as `If-Match`, or `If-None-Match: *` to create only. A stale condition returns `412`. Memory writes replace the whole direct record, including its optional original; observations remain separate sources until removed. Previous distilled versions are retained outside search and deleted with the memory. Opt-in topic pages are ordered by key; the unpaged listing uses recent-update order.
 
-Search indexes titles and distilled text. It accepts a keyword or a sentence up to 512 UTF-8 bytes. Sentence search ranks overlapping text and supports Chinese without spaces. Originals stay outside search and startup context. See [OpenAPI](openapi.yaml) for the JSON contract.
+Search indexes titles and distilled text. It accepts a keyword or a sentence up to 512 UTF-8 bytes. Sentence search ranks overlapping text and supports Chinese without spaces. It does not use vectors. Originals, observations and old revisions stay outside search and startup context. See [OpenAPI](openapi.yaml) for the JSON contract.
 
-## Optional AI refresh
+### Integrate a memory
+
+```sh
+curl -sS -X POST http://127.0.0.1:8787/v1/remember \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"codex-session12-event3","agent":"codex","session":"session12","project":"memora","text":"The release build must include FTS5.","source":"codex:session12","original":"Optional source text"}'
+```
+
+`text` is the upstream's proposed observation. `project` is an optional write constraint. An explicit project limits creation, updates and observation attachment to that project. An empty string selects personal memory. Omit the field to let the model choose. Cross-project candidates and links remain available in all cases. `candidates` can name memories the calling agent already found. The model sees the project directory and bounded text-search candidates, can browse project and topic indexes, and reads a complete candidate before revising it. It chooses to create, update, keep, or skip; the response contains the action and any affected memory. Text search and model navigation are best-effort, so callers can supply candidates when they already know the relevant memories.
+
+The optional `agent` and `session` help find prior observations from the same session; `occurred_at` accepts a date or RFC 3339 timestamp when the source supplies one. A caller-provided `id` makes retries idempotent while that observation exists: reuse it only for the same input. Omitting it generates an ID returned on success. Use a stable ID when retrying a timed-out request.
+
+Observations linked to a memory are retained outside search and can be read or deleted by ID. When the model skips an input, only its idempotency receipt and any explicitly supplied original are retained; the rejected observation text is discarded. Original source text is retained if supplied and is never sent to the model. For linked observations, read each original through `/v1/observations/{id}/original`; the memory's `/original` returns its direct original, or the latest observation original if none was written directly. When a memory is deleted, its observations and old versions are deleted too. Removing an observation also removes its retry ID.
+
+The model works against a consistent candidate snapshot. Concurrent memory, source, relation or directory changes cause a fresh attempt or a `412` response; invalid model output and timeouts do not publish partial changes. `remember` needs a model and returns `503` when none is configured. Direct writes, browsing and text search remain available without one.
+
+## Shared model
 
 Set `MEMORA_LLM_BASE_URL` (for example, an OpenAI-compatible endpoint ending in `/v1`), `MEMORA_LLM_MODEL`, and `MEMORA_LLM_API_KEY` when the endpoint requires authentication. To enable Aether's Tencent session routing, set `MEMORA_LLM_PROVIDER=tencent`.
+
+One instance uses the same model for all clients, Remember, automatic refresh and Dream. Agent and session names identify observation sources. With no model configured, direct writes, search and reads remain available.
+
+### First launch from a client
+
+Call `GET /v1/status` with the service token if required. The response looks like `{"service":"memora","llm_configured":true}`. This reports startup configuration without contacting the model or exposing credentials.
+
+- Reuse a configured instance. Changes to the client's chat model do not alter Memora.
+- When provisioning a local instance, check the executable and saved service settings separately. Install the executable if missing. If no model settings exist, initialize the service environment once from the client's current compatible model, endpoint and credentials. Keep secrets in the host's protected configuration. Preserve partial settings and report missing fields.
+- If a running instance reports false, apply missing settings and restart only an instance managed by the client. Leave independently managed services under their owner's control. Recheck status after startup.
+- A failed connection, an authentication error or an unsupported status endpoint cannot establish that Memora is absent. Avoid starting a second service on that basis.
+
+## Optional AI refresh
 
 The embedded Aether Go organizer processes actual additions, corrections and removals from a durable queue. Batches include the current snapshot, a short list of existing topic descriptions, and relevant notes previously cited by the snapshot or linked to the affected topics. The organizer can route a note into a topic and keep the startup snapshot. Routine notes and raw-only edits need no change to what the next conversation sees.
 
 Memora validates evidence keys and checks versions before publishing. Topic edits and a proposed snapshot commit together. Publishing a snapshot explicitly preserves its text for the queued changes while leaving those changes available for topic organization. Model errors leave pending work in SQLite for retry. Original records stay outside model input. Opening a database from the previous version preserves its snapshots and schedules existing memories for topic classification.
 
-At session start, inject the `markdown` returned by `context`. When a topic matches the task, follow its path and fetch the memory keys it lists. Use `query` if the right topic is unclear. Integrations choose when to capture and distill their sessions.
+At session start, inject the `markdown` returned by `context`. If the project is unknown, use the project routes in the default context and load a matching project when it becomes relevant. When a topic matches the task, follow its path and fetch the memory keys it lists. Use `query` if the right topic is unclear. Integrations choose when to capture and distill their sessions.
 
 ## Dream over an existing topic
 

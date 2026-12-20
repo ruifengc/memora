@@ -203,3 +203,168 @@ func TestPublishTopicWithoutModelAndBrowseItsPages(t *testing.T) {
 		t.Fatalf("empty topic is still promoted: %s", start.Body.String())
 	}
 }
+
+func TestColdStartDiscoversProjectsWithoutKnowingCurrentScope(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "projects.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i := range 51 {
+		key := fmt.Sprintf("work-%02d", i)
+		_, err := db.PutMemory(ctx, store.Ref{Project: key, Key: "build"}, store.WriteMemory{Text: "Project-specific evidence"}, store.Condition{})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.PutContext(ctx, "preferences", store.WriteContext{Text: "Context-only project"}, store.Condition{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.PutContext(ctx, "", store.WriteContext{Text: "Global preference"}, store.Condition{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.PutTopic(ctx, store.Ref{Project: "work-00", Key: "sqlite"}, store.WriteTopic{
+		Title: "SQLite search", Description: "Search and indexing", Keys: []string{"build"},
+	}, store.Condition{}); err != nil {
+		t.Fatal(err)
+	}
+	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	read := func(path string, target any) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var initial store.StartupContext
+	read("/v1/context", &initial)
+	if initial.Global == nil || initial.Project != nil || len(initial.Projects) != 32 || initial.ProjectCount != 52 ||
+		initial.ProjectIndex != "/v1/projects" || initial.Projects[0].Key != "preferences" ||
+		initial.Projects[0].Synopsis != "Context-only project" || !strings.Contains(initial.Markdown, "of 52 projects") {
+		t.Fatalf("unexpected discovery context: %+v", initial)
+	}
+	route := initial.Projects[1]
+	if len(route.TopicTitles) != 1 || route.TopicTitles[0] != "SQLite search" ||
+		!strings.Contains(initial.Markdown, route.ContextPath) || strings.Contains(initial.Markdown, "Project-specific evidence") {
+		t.Fatalf("missing or unbounded route: %+v", initial)
+	}
+	var selected store.StartupContext
+	read(route.ContextPath, &selected)
+	if len(selected.Projects) != 0 || len(selected.Topics) != 1 || selected.Topics[0].Key != "sqlite" {
+		t.Fatalf("opening route did not yield a focused context: %+v", selected)
+	}
+	var page, last store.ProjectPage
+	read(initial.ProjectIndex, &page)
+	if len(page.Items) != 50 || page.Next == "" {
+		t.Fatalf("unexpected first discovery page: %+v", page)
+	}
+	read(initial.ProjectIndex+"?after="+page.Next, &last)
+	if len(last.Items) != 2 || last.Items[1].Key != "work-50" || last.Next != "" {
+		t.Fatalf("unexpected final discovery page: %+v", last)
+	}
+}
+
+func TestRelationEndpointsNavigateAcrossProjects(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "relations.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	api := New(db, "", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	call := func(method, path, body, tag string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if tag != "" {
+			req.Header.Set("If-Match", tag)
+		}
+		out := httptest.NewRecorder()
+		api.ServeHTTP(out, req)
+		if out.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, out.Code, out.Body.String())
+		}
+		return out
+	}
+	first := "/v1/projects/a/memories/decision"
+	second := "/v1/projects/b/memories/evidence"
+	call("PUT", first, `{"text":"Current choice"}`, "", 200)
+	call("PUT", second, `{"text":"Supporting evidence"}`, "", 200)
+	for i := range 3 {
+		call("PUT", fmt.Sprintf("/v1/projects/a/topics/topic-%d", i), `{"title":"Topic","keys":["decision"]}`, "", 200)
+	}
+	page := call("GET", "/v1/projects/a/topics?limit=2", "", "", 200)
+	var topics store.TopicPage
+	if err := json.Unmarshal(page.Body.Bytes(), &topics); err != nil || len(topics.Items) != 2 || topics.Next == "" {
+		t.Fatalf("topic page: %s %v", page.Body.String(), err)
+	}
+	last := call("GET", "/v1/projects/a/topics?after="+topics.Next+"&limit=2", "", "", 200)
+	topics = store.TopicPage{}
+	if err := json.Unmarshal(last.Body.Bytes(), &topics); err != nil || len(topics.Items) != 1 || topics.Next != "" {
+		t.Fatalf("last topic page: %s %v", last.Body.String(), err)
+	}
+	call("GET", "/v1/projects/a/topics?limit=0", "", "", 400)
+	empty := call("GET", first+"/relations", "", "", 200)
+	linked := call("PUT", first+"/relations", `{"items":[{"type":"supports","target":{"project":"b","key":"evidence"}}]}`, empty.Header().Get("ETag"), 200)
+	call("PUT", first+"/relations", `{"items":[]}`, empty.Header().Get("ETag"), 412)
+	related := call("GET", second+"/related", "", "", 200)
+	if !strings.Contains(related.Body.String(), `"direction":"incoming"`) || !strings.Contains(related.Body.String(), first) {
+		t.Fatalf("missing incoming relation: %s", related.Body.String())
+	}
+	call("GET", first+"/related?after=invalid", "", "", 400)
+	call("PUT", first+"/relations", `{"items":[]}`, linked.Header().Get("ETag"), 200)
+}
+
+func TestStartupShowsSmallCompleteProjectDirectory(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "directory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i := range 10 {
+		project := fmt.Sprintf("project-%02d", i)
+		if _, err := db.PutMemory(t.Context(), store.Ref{Project: project, Key: "note"}, store.WriteMemory{Text: "A useful note."}, store.Condition{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	startup, err := db.Startup(t.Context(), "")
+	if err != nil || startup.ProjectCount != 10 || len(startup.Projects) != 10 || !strings.Contains(startup.Markdown, "Showing 10 of 10 projects") {
+		t.Fatalf("incomplete directory: %+v %v", startup, err)
+	}
+	for _, item := range startup.Projects {
+		if !strings.Contains(startup.Markdown, item.ContextPath) {
+			t.Fatalf("missing project route %s", item.ContextPath)
+		}
+	}
+}
+
+// Any model call during a status probe would panic on the embedded nil interface.
+type idleOrganizer struct{ Organizer }
+
+func TestServiceStatus(t *testing.T) {
+	for _, tc := range []struct {
+		organizer  Organizer
+		configured bool
+	}{{nil, false}, {idleOrganizer{}, true}} {
+		h := New(nil, "secret", slog.Default(), tc.organizer)
+		r := httptest.NewRequest("GET", "/v1/status", nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 401 {
+			t.Fatalf("unauthenticated status: %d", w.Code)
+		}
+		r.Header.Set("Authorization", "Bearer secret")
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var status map[string]any
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &status) != nil || len(status) != 2 || status["service"] != "memora" || status["llm_configured"] != tc.configured {
+			t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
+		}
+	}
+}

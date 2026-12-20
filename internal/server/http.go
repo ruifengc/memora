@@ -11,31 +11,43 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/ruifengc/memora/internal/store"
 )
 
-type Dreamer interface {
+type Organizer interface {
 	Dream(context.Context, store.TopicDraft) (*store.WriteSynthesis, error)
+	Remember(context.Context, store.RememberInput) (store.RememberResult, error)
 }
 
 type API struct {
-	store   *store.Store
-	log     *slog.Logger
-	dreamer Dreamer
+	store     *store.Store
+	log       *slog.Logger
+	organizer Organizer
 }
 
-func New(db *store.Store, token string, logger *slog.Logger, dreamer Dreamer) http.Handler {
-	api := API{store: db, log: logger, dreamer: dreamer}
+func New(db *store.Store, token string, logger *slog.Logger, organizer Organizer) http.Handler {
+	api := API{store: db, log: logger, organizer: organizer}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, http.StatusOK, map[string]any{"service": "memora", "llm_configured": organizer != nil})
+	})
 	for _, prefix := range []string{"/v1", "/v1/projects/{project}"} {
 		resource := prefix + "/memories/{key}"
 		mux.HandleFunc("PUT "+resource, api.putMemory)
 		mux.HandleFunc("GET "+resource, api.getMemory)
 		mux.HandleFunc("DELETE "+resource, api.deleteMemory)
 		mux.HandleFunc("GET "+resource+"/original", api.original)
+		mux.HandleFunc("GET "+resource+"/relations", api.relations)
+		mux.HandleFunc("PUT "+resource+"/relations", api.putRelations)
+		mux.HandleFunc("GET "+resource+"/related", api.related)
+		mux.HandleFunc("GET "+resource+"/observations", api.memoryObservations)
+		mux.HandleFunc("GET "+resource+"/revisions", api.revisions)
+		mux.HandleFunc("GET "+resource+"/revisions/{version}", api.revision)
 		mux.HandleFunc("GET "+prefix+"/topics", api.listTopics)
 		mux.HandleFunc("GET "+prefix+"/topics/{key}", api.getTopic)
 		mux.HandleFunc("PUT "+prefix+"/topics/{key}", api.putTopic)
@@ -43,7 +55,12 @@ func New(db *store.Store, token string, logger *slog.Logger, dreamer Dreamer) ht
 		mux.HandleFunc("PUT "+prefix+"/topics/{key}/synthesis", api.putSynthesis)
 	}
 	mux.HandleFunc("POST /v1/query", api.query)
+	mux.HandleFunc("POST /v1/remember", api.remember)
+	mux.HandleFunc("GET /v1/observations/{id}", api.observation)
+	mux.HandleFunc("DELETE /v1/observations/{id}", api.deleteObservation)
+	mux.HandleFunc("GET /v1/observations/{id}/original", api.observationOriginal)
 	mux.HandleFunc("GET /v1/context", api.startup)
+	mux.HandleFunc("GET "+store.ProjectIndexPath, api.listProjects)
 	for _, scope := range []string{"/v1/context/global", "/v1/context/projects/{project}"} {
 		mux.HandleFunc("GET "+scope, api.getContext)
 		mux.HandleFunc("PUT "+scope, api.putContext)
@@ -117,6 +134,153 @@ func (a API) original(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, content)
 }
 
+func (a API) relations(w http.ResponseWriter, r *http.Request) {
+	out, err := a.store.Relations(r.Context(), ref(r))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	versioned(w, out.Version, out)
+}
+
+func (a API) putRelations(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Items *[]store.Relation `json:"items"`
+	}
+	if !decode(w, r, 64<<10, &input) {
+		return
+	}
+	if input.Items == nil {
+		a.fail(w, fmt.Errorf("%w: items is required", store.ErrInvalid))
+		return
+	}
+	match, err := condition(r)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	out, err := a.store.PutRelations(r.Context(), ref(r), *input.Items, match)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	versioned(w, out.Version, out)
+}
+
+func (a API) related(w http.ResponseWriter, r *http.Request) {
+	var after int64
+	var err error
+	if value := r.URL.Query().Get("after"); value != "" {
+		after, err = strconv.ParseInt(value, 10, 64)
+	}
+	if err != nil || after < 0 {
+		a.fail(w, store.ErrInvalid)
+		return
+	}
+	out, err := a.store.Related(r.Context(), ref(r), after)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (a API) remember(w http.ResponseWriter, r *http.Request) {
+	var input store.RememberInput
+	if !decode(w, r, 6*store.OriginalBytes, &input) {
+		return
+	}
+	if a.organizer == nil {
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "no model configured"})
+		return
+	}
+	out, err := a.organizer.Remember(r.Context(), input)
+	if err != nil {
+		if errors.Is(err, store.ErrInvalid) || errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
+			a.fail(w, err)
+			return
+		}
+		a.log.Warn("memory integration failed", "type", fmt.Sprintf("%T", err))
+		reply(w, http.StatusBadGateway, map[string]string{"error": "memory model could not integrate the input"})
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (a API) observation(w http.ResponseWriter, r *http.Request) {
+	out, err := a.store.Observation(r.Context(), r.PathValue("id"))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (a API) observationOriginal(w http.ResponseWriter, r *http.Request) {
+	out, err := a.store.ObservationOriginal(r.Context(), r.PathValue("id"))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	io.WriteString(w, out)
+}
+
+func (a API) deleteObservation(w http.ResponseWriter, r *http.Request) {
+	if err := a.store.DeleteObservation(r.Context(), r.PathValue("id")); err != nil {
+		a.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a API) memoryObservations(w http.ResponseWriter, r *http.Request) {
+	var after int64
+	var err error
+	if value := r.URL.Query().Get("after"); value != "" {
+		after, err = strconv.ParseInt(value, 10, 64)
+	}
+	if err != nil || after < 0 {
+		a.fail(w, store.ErrInvalid)
+		return
+	}
+	out, err := a.store.MemoryObservations(r.Context(), ref(r), after)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (a API) revisions(w http.ResponseWriter, r *http.Request) {
+	var after int64
+	var err error
+	if value := r.URL.Query().Get("after"); value != "" {
+		after, err = strconv.ParseInt(value, 10, 64)
+	}
+	if err != nil || after < 0 {
+		a.fail(w, store.ErrInvalid)
+		return
+	}
+	out, err := a.store.Revisions(r.Context(), ref(r), after)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (a API) revision(w http.ResponseWriter, r *http.Request) {
+	out, err := a.store.Revision(r.Context(), ref(r), r.PathValue("version"))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
 func (a API) query(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Project *string `json:"project"`
@@ -138,6 +302,24 @@ func (a API) query(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) listTopics(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("limit") || r.URL.Query().Has("after") {
+		limit := 32
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			var err error
+			limit, err = strconv.Atoi(raw)
+			if err != nil {
+				a.fail(w, store.ErrInvalid)
+				return
+			}
+		}
+		page, err := a.store.TopicsPage(r.Context(), r.PathValue("project"), r.URL.Query().Get("after"), limit)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, page)
+		return
+	}
 	topics, err := a.store.ListTopics(r.Context(), r.PathValue("project"))
 	if err != nil {
 		a.fail(w, err)
@@ -174,8 +356,8 @@ func (a API) putTopic(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) dreamTopic(w http.ResponseWriter, r *http.Request) {
-	if a.dreamer == nil {
-		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "topic Dream requires a configured model"})
+	if a.organizer == nil {
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "no model configured"})
 		return
 	}
 	match, err := condition(r)
@@ -188,7 +370,7 @@ func (a API) dreamTopic(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	proposal, err := a.dreamer.Dream(r.Context(), draft)
+	proposal, err := a.organizer.Dream(r.Context(), draft)
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -224,6 +406,15 @@ func (a API) putSynthesis(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	versioned(w, topic.Version, topic)
+}
+
+func (a API) listProjects(w http.ResponseWriter, r *http.Request) {
+	page, err := a.store.Projects(r.Context(), r.URL.Query().Get("after"))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, page)
 }
 
 func (a API) startup(w http.ResponseWriter, r *http.Request) {

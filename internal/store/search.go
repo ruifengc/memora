@@ -14,9 +14,14 @@ type Hit struct {
 	Excerpt     string `json:"excerpt"`
 	Source      string `json:"source,omitempty"`
 	HasOriginal bool   `json:"has_original"`
+	Path        string `json:"path,omitempty"`
 }
 
 func (s *Store) Search(ctx context.Context, project *string, query string, limit int) ([]Hit, error) {
+	return search(ctx, s.db, project, query, limit)
+}
+
+func search(ctx context.Context, db queryer, project *string, query string, limit int) ([]Hit, error) {
 	if project != nil && !ValidProject(*project) || !validText(query, 512) || limit < 1 || limit > 50 {
 		return nil, ErrInvalid
 	}
@@ -70,7 +75,7 @@ func (s *Store) Search(ctx context.Context, project *string, query string, limit
 	}
 	statement += "m.updated_at DESC,m.id DESC LIMIT ?"
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, statement, args...)
+	rows, err := db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +86,7 @@ func (s *Store) Search(ctx context.Context, project *string, query string, limit
 		if err != nil {
 			return nil, err
 		}
-		hits = append(hits, Hit{Ref: m.Ref, Title: m.Title, Excerpt: excerpt(m.Text, terms), Source: m.Source, HasOriginal: m.HasOriginal})
+		hits = append(hits, Hit{Ref: m.Ref, Title: m.Title, Excerpt: excerpt(m.Text, terms), Source: m.Source, HasOriginal: m.HasOriginal, Path: m.Path})
 	}
 	return hits, rows.Err()
 }

@@ -27,6 +27,18 @@ func (s *Store) Startup(ctx context.Context, project string) (StartupContext, er
 		if err != nil {
 			return StartupContext{}, err
 		}
+	} else {
+		projects, err := projectPage(ctx, tx, "", 32)
+		if err != nil {
+			return StartupContext{}, err
+		}
+		if len(projects.Items) > 0 {
+			result.Projects, result.ProjectIndex = projects.Items, ProjectIndexPath
+			result.ProjectCount, err = projectCount(ctx, tx)
+			if err != nil {
+				return StartupContext{}, err
+			}
+		}
 	}
 	scopes := []string{""}
 	if project != "" {

@@ -71,6 +71,41 @@ func startupMarkdown(result StartupContext) string {
 		text.WriteString("## Memory topics\n\n")
 		text.WriteString(routes.String())
 	}
+	if len(result.Projects) > 0 {
+		if text.Len() > 0 {
+			text.WriteString("\n\n")
+		}
+		text.WriteString("## Project memory routes\n\n")
+		var entries strings.Builder
+		shown := 0
+		for _, project := range result.Projects {
+			base := fmt.Sprintf("- %s (%s)", project.Key, project.ContextPath)
+			line := base
+			if project.Synopsis != "" {
+				line += " — " + project.Synopsis
+			}
+			if len(project.Topics) > 0 {
+				var hints []string
+				for _, topic := range project.Topics {
+					hint := topic.Title
+					if topic.Description != "" {
+						hint += ": " + topic.Description
+					}
+					hints = append(hints, hint)
+				}
+				line += " · Topics: " + strings.Join(hints, "; ")
+			}
+			if entries.Len()+len(line)+1 > 1600 {
+				line = base
+			}
+			if entries.Len()+len(line)+1 <= 1600 {
+				entries.WriteString(line + "\n")
+				shown++
+			}
+		}
+		text.WriteString(entries.String())
+		fmt.Fprintf(&text, "\nShowing %d of %d projects. Browse the complete directory at %s.", shown, result.ProjectCount, result.ProjectIndex)
+	}
 	return strings.TrimSpace(text.String())
 }
 
@@ -79,6 +114,39 @@ func (s *Store) ListTopics(ctx context.Context, project string) ([]TopicLink, er
 		return nil, ErrInvalid
 	}
 	return listTopics(ctx, s.db, project, 0)
+}
+
+type TopicPage struct {
+	Items []TopicLink `json:"items"`
+	Next  string      `json:"next,omitempty"`
+}
+
+// TopicsPage is an opt-in bounded directory ordered by stable topic keys.
+func (s *Store) TopicsPage(ctx context.Context, project, after string, limit int) (TopicPage, error) {
+	if !ValidProject(project) || after != "" && !slug.MatchString(after) || limit < 1 || limit > 100 {
+		return TopicPage{}, ErrInvalid
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT key,title,description FROM topics t
+		WHERE project=? AND key>? AND EXISTS (SELECT 1 FROM topic_members WHERE topic_id=t.id)
+		ORDER BY key LIMIT ?`, project, after, limit+1)
+	if err != nil {
+		return TopicPage{}, err
+	}
+	defer rows.Close()
+	out := TopicPage{Items: []TopicLink{}}
+	for rows.Next() {
+		item := TopicLink{Ref: Ref{Project: project}}
+		if err := rows.Scan(&item.Key, &item.Title, &item.Description); err != nil {
+			return TopicPage{}, err
+		}
+		if len(out.Items) == limit {
+			out.Next = out.Items[len(out.Items)-1].Key
+			break
+		}
+		item.Path = topicPath(item.Ref)
+		out.Items = append(out.Items, item)
+	}
+	return out, rows.Err()
 }
 
 type queryer interface {
@@ -136,7 +204,8 @@ func readTopic(ctx context.Context, tx *sql.Tx, ref Ref, after string) (Topic, e
 	if err != nil {
 		return Topic{}, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT m.key,m.title,substr(m.text,1,241),m.source,m.original IS NOT NULL
+	rows, err := tx.QueryContext(ctx, `SELECT m.key,m.title,substr(m.text,1,241),m.source,
+		m.original IS NOT NULL OR EXISTS(SELECT 1 FROM observations o WHERE o.memory_id=m.id AND o.original IS NOT NULL)
 		FROM topic_members tm JOIN memories m ON m.id=tm.memory_id WHERE tm.topic_id=? AND m.key>?
 		ORDER BY m.key LIMIT 33`, id, after)
 	if err != nil {
@@ -153,6 +222,7 @@ func readTopic(ctx context.Context, tx *sql.Tx, ref Ref, after string) (Topic, e
 			break
 		}
 		hit.Excerpt = excerpt(hit.Excerpt, nil)
+		hit.Path = memoryPath(hit.Ref)
 		result.Entries = append(result.Entries, hit)
 	}
 	if err := rows.Err(); err != nil {
