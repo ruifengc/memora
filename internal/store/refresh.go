@@ -75,7 +75,7 @@ func (s *Store) NextRefresh(ctx context.Context) (Refresh, error) {
 		return Refresh{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT p.key,p.deleted,coalesce(m.title,''),coalesce(substr(m.text,1,900),''),
-		p.generation FROM pending_memories p LEFT JOIN memories m ON m.project=p.project AND m.key=p.key
+		p.generation FROM pending_memories p LEFT JOIN active_memories m ON m.project=p.project AND m.key=p.key
 		WHERE p.project=? ORDER BY p.generation,p.key LIMIT 12`, work.Project)
 	if err != nil {
 		return Refresh{}, err
@@ -106,7 +106,7 @@ func (s *Store) NextRefresh(ctx context.Context) (Refresh, error) {
 func supportingMemories(ctx context.Context, tx *sql.Tx, project, keys string) ([]Change, error) {
 	rows, err := tx.QueryContext(ctx, `
 		WITH changed AS (
-			SELECT id FROM memories WHERE project=? AND key IN (SELECT value FROM json_each(?))
+			SELECT id FROM active_memories WHERE project=? AND key IN (SELECT value FROM json_each(?))
 		), related AS (
 			SELECT memory_id FROM context_refs WHERE scope=?
 			UNION
@@ -114,7 +114,7 @@ func supportingMemories(ctx context.Context, tx *sql.Tx, project, keys string) (
 				SELECT topic_id FROM topic_members WHERE memory_id IN (SELECT id FROM changed)
 			)
 		)
-		SELECT m.key,m.title,substr(m.text,1,720) FROM related r JOIN memories m ON m.id=r.memory_id
+		SELECT m.key,m.title,substr(m.text,1,720) FROM related r JOIN active_memories m ON m.id=r.memory_id
 		WHERE m.id NOT IN (SELECT id FROM changed)
 		ORDER BY EXISTS(SELECT 1 FROM context_refs cr WHERE cr.memory_id=m.id) DESC,m.updated_at DESC,m.id DESC
 		LIMIT 12`, project, keys, project)

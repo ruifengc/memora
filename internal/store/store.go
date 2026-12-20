@@ -96,6 +96,9 @@ var schemaV3 string
 //go:embed schema_v4.sql
 var schemaV4 string
 
+//go:embed schema_v5.sql
+var schemaV5 string
+
 func Open(ctx context.Context, path string) (*Store, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -143,7 +146,13 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			fallthrough
 		case 3:
 			_, err = tx.ExecContext(ctx, schemaV4+"\nPRAGMA user_version=4;")
+			if err != nil {
+				break
+			}
+			fallthrough
 		case 4:
+			_, err = tx.ExecContext(ctx, schemaV5+"\nPRAGMA user_version=5;")
+		case 5:
 		default:
 			err = fmt.Errorf("unsupported database schema version %d", version)
 		}
@@ -223,7 +232,7 @@ func scanMemory(row scanner) (Memory, error) {
 }
 
 func getMemory(ctx context.Context, tx *sql.Tx, ref Ref) (Memory, error) {
-	return scanMemory(tx.QueryRowContext(ctx, "SELECT "+memoryColumns+" FROM memories m WHERE project=? AND key=?", ref.Project, ref.Key))
+	return scanMemory(tx.QueryRowContext(ctx, "SELECT "+memoryColumns+" FROM active_memories m WHERE project=? AND key=?", ref.Project, ref.Key))
 }
 
 func (s *Store) PutMemory(ctx context.Context, ref Ref, input WriteMemory, condition Condition) (Memory, error) {
@@ -247,9 +256,12 @@ func putMemory(ctx context.Context, tx *sql.Tx, ref Ref, input WriteMemory, cond
 		return Memory{}, err
 	}
 	var current string
-	var sameMemory, sameOriginal bool
-	err := tx.QueryRowContext(ctx, `SELECT version, title=? AND text=? AND source=?, original IS ?
-		FROM memories WHERE project=? AND key=?`, input.Title, input.Text, input.Source, input.Original, ref.Project, ref.Key).Scan(&current, &sameMemory, &sameOriginal)
+	var sameMemory, sameOriginal, archived bool
+	err := tx.QueryRowContext(ctx, `SELECT version, title=? AND text=? AND source=?, original IS ?, archived
+		FROM memories WHERE project=? AND key=?`, input.Title, input.Text, input.Source, input.Original, ref.Project, ref.Key).Scan(&current, &sameMemory, &sameOriginal, &archived)
+	if archived {
+		return Memory{}, ErrConflict
+	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Memory{}, err
 	}
@@ -289,7 +301,7 @@ func (s *Store) GetMemory(ctx context.Context, ref Ref) (Memory, error) {
 	if !ValidRef(ref) {
 		return Memory{}, ErrInvalid
 	}
-	return scanMemory(s.db.QueryRowContext(ctx, "SELECT "+memoryColumns+" FROM memories m WHERE project=? AND key=?", ref.Project, ref.Key))
+	return scanMemory(s.db.QueryRowContext(ctx, "SELECT "+memoryColumns+" FROM active_memories m WHERE project=? AND key=?", ref.Project, ref.Key))
 }
 
 func (s *Store) GetOriginal(ctx context.Context, ref Ref) (string, error) {

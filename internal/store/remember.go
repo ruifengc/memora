@@ -175,7 +175,7 @@ func (s *Store) PrepareRemember(ctx context.Context, input RememberInput) (Remem
 	refs := append([]Ref{}, input.Candidates...)
 	if input.Agent != "" && input.Session != "" {
 		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT m.project,m.key FROM observations o
-			JOIN memories m ON m.id=o.memory_id WHERE o.agent=? AND o.session=?
+			JOIN active_memories m ON m.id=o.memory_id WHERE o.agent=? AND o.session=?
 			ORDER BY o.created_at DESC LIMIT 8`, input.Agent, input.Session)
 		if err != nil {
 			return RememberDraft{}, nil, err

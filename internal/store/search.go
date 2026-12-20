@@ -60,7 +60,7 @@ func search(ctx context.Context, db queryer, project *string, query string, limi
 	if len(candidates) > 0 {
 		where = append(where, "("+strings.Join(candidates, " OR ")+")")
 	}
-	statement := "SELECT " + memoryColumns + " FROM memories m"
+	statement := "SELECT " + memoryColumns + " FROM active_memories m"
 	if len(where) > 0 {
 		statement += " WHERE " + strings.Join(where, " AND ")
 	}

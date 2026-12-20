@@ -34,7 +34,7 @@ type ProjectPage struct {
 func projectPage(ctx context.Context, db queryer, after string, limit int) (ProjectPage, error) {
 	rows, err := db.QueryContext(ctx, `
 		WITH projects AS (
-			SELECT project FROM memories WHERE project > ?
+			SELECT project FROM active_memories WHERE project > ?
 			UNION SELECT project FROM contexts WHERE project > ? AND valid=1
 			UNION SELECT project FROM topics WHERE project > ?
 			ORDER BY project LIMIT ?
@@ -93,7 +93,7 @@ func projectSynopsis(value string) string {
 
 func projectCount(ctx context.Context, db queryer) (int, error) {
 	rows, err := db.QueryContext(ctx, `SELECT count(*) FROM (
-		SELECT project FROM memories WHERE project<>''
+		SELECT project FROM active_memories WHERE project<>''
 		UNION SELECT project FROM contexts WHERE project<>'' AND valid=1
 		UNION SELECT project FROM topics WHERE project<>'')`)
 	if err != nil {

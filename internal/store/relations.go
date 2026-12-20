@@ -39,7 +39,7 @@ func memoryID(ctx context.Context, tx *sql.Tx, ref Ref) (int64, error) {
 		return 0, ErrInvalid
 	}
 	var id int64
-	err := tx.QueryRowContext(ctx, `SELECT id FROM memories WHERE project=? AND key=?`, ref.Project, ref.Key).Scan(&id)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM active_memories WHERE project=? AND key=?`, ref.Project, ref.Key).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -54,7 +54,7 @@ func relationVersion(items []Relation) string {
 
 func readRelations(ctx context.Context, tx *sql.Tx, id int64) (RelationSet, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT r.kind,m.project,m.key FROM memory_relations r
-		JOIN memories m ON m.id=r.target_id WHERE r.source_id=? ORDER BY m.project,m.key,r.kind`, id)
+		JOIN active_memories m ON m.id=r.target_id WHERE r.source_id=? ORDER BY m.project,m.key,r.kind`, id)
 	if err != nil {
 		return RelationSet{}, err
 	}
@@ -167,7 +167,7 @@ func readRelated(ctx context.Context, tx *sql.Tx, id, after int64) (RelatedPage,
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.kind,r.source_id=?,m.project,m.key,m.title,
 		substr(m.text,1,241),m.source,m.original IS NOT NULL OR EXISTS
 			(SELECT 1 FROM observations o WHERE o.memory_id=m.id AND o.original IS NOT NULL)
-		FROM memory_relations r JOIN memories m ON m.id=CASE WHEN r.source_id=? THEN r.target_id ELSE r.source_id END
+		FROM memory_relations r JOIN active_memories m ON m.id=CASE WHEN r.source_id=? THEN r.target_id ELSE r.source_id END
 		WHERE (r.source_id=? OR r.target_id=?) AND r.id>? ORDER BY r.id LIMIT 21`, id, id, id, id, after)
 	if err != nil {
 		return RelatedPage{}, err

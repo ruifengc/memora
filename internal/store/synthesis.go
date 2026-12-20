@@ -58,7 +58,7 @@ func (s *Store) DraftTopic(ctx context.Context, ref Ref, condition Condition) (T
 		return TopicDraft{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT m.key,m.version,m.title,substr(m.text,1,750),m.updated_at
-		FROM topics t JOIN topic_members tm ON tm.topic_id=t.id JOIN memories m ON m.id=tm.memory_id
+		FROM topics t JOIN topic_members tm ON tm.topic_id=t.id JOIN active_memories m ON m.id=tm.memory_id
 		WHERE t.project=? AND t.key=?
 		ORDER BY EXISTS (
 			SELECT 1 FROM topic_syntheses ts, json_each(ts.evidence) e
@@ -95,7 +95,7 @@ func readSynthesis(ctx context.Context, tx *sql.Tx, topicID int64, project strin
 		WHERE s.topic_id=? AND NOT EXISTS (
 			SELECT 1 FROM json_each(s.evidence) e
 			WHERE NOT EXISTS (
-				SELECT 1 FROM topic_members tm JOIN memories m ON m.id=tm.memory_id
+				SELECT 1 FROM topic_members tm JOIN active_memories m ON m.id=tm.memory_id
 				WHERE tm.topic_id=s.topic_id AND m.project=?
 					AND m.key=json_extract(e.value,'$.key') AND m.version=json_extract(e.value,'$.version')
 			)
@@ -143,7 +143,7 @@ func (s *Store) PublishSynthesis(ctx context.Context, ref Ref, input WriteSynthe
 		seen[cited.Key] = true
 		var ok bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM topic_members tm JOIN memories m ON m.id=tm.memory_id
+			SELECT 1 FROM topic_members tm JOIN active_memories m ON m.id=tm.memory_id
 			WHERE tm.topic_id=? AND m.project=? AND m.key=? AND m.version=?
 		)`, id, ref.Project, cited.Key, cited.Version).Scan(&ok)
 		if err != nil {

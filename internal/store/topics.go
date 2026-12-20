@@ -203,7 +203,7 @@ func readTopic(ctx context.Context, tx *sql.Tx, ref Ref, after string) (Topic, e
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT m.key,m.title,substr(m.text,1,241),m.source,
 		m.original IS NOT NULL OR EXISTS(SELECT 1 FROM observations o WHERE o.memory_id=m.id AND o.original IS NOT NULL)
-		FROM topic_members tm JOIN memories m ON m.id=tm.memory_id WHERE tm.topic_id=? AND m.key>?
+		FROM topic_members tm JOIN active_memories m ON m.id=tm.memory_id WHERE tm.topic_id=? AND m.key>?
 		ORDER BY m.key LIMIT 33`, id, after)
 	if err != nil {
 		return Topic{}, err
@@ -285,7 +285,7 @@ func writeTopic(ctx context.Context, tx *sql.Tx, ref Ref, input WriteTopic, repl
 	}
 	for _, key := range input.Keys {
 		var memoryID int64
-		err := tx.QueryRowContext(ctx, "SELECT id FROM memories WHERE project=? AND key=?", ref.Project, key).Scan(&memoryID)
+		err := tx.QueryRowContext(ctx, "SELECT id FROM active_memories WHERE project=? AND key=?", ref.Project, key).Scan(&memoryID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: unknown topic entry %q", ErrInvalid, key)
 		}
@@ -302,7 +302,7 @@ func writeTopic(ctx context.Context, tx *sql.Tx, ref Ref, input WriteTopic, repl
 
 func touchTopics(ctx context.Context, tx *sql.Tx, ref Ref) error {
 	_, err := tx.ExecContext(ctx, `UPDATE topics SET version=lower(hex(randomblob(16)))
-		WHERE id IN (SELECT tm.topic_id FROM topic_members tm JOIN memories m ON m.id=tm.memory_id
+		WHERE id IN (SELECT tm.topic_id FROM topic_members tm JOIN active_memories m ON m.id=tm.memory_id
 			WHERE m.project=? AND m.key=?)`, ref.Project, ref.Key)
 	return err
 }

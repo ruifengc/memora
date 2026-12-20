@@ -94,7 +94,7 @@ func readContext(ctx context.Context, tx *sql.Tx, scope string) (*Context, strin
 	}
 	result.UpdatedAt = time.UnixMilli(timestamp).UTC()
 	rows, err := tx.QueryContext(ctx, `SELECT m.project,m.key FROM context_refs r
-		JOIN memories m ON m.id=r.memory_id WHERE r.scope=? ORDER BY m.key`, scope)
+		JOIN active_memories m ON m.id=r.memory_id WHERE r.scope=? ORDER BY m.key`, scope)
 	if err != nil {
 		return nil, "", err
 	}
@@ -154,7 +154,7 @@ func putContext(ctx context.Context, tx *sql.Tx, scope string, input WriteContex
 	}
 	for _, ref := range input.References {
 		result, err := tx.ExecContext(ctx, `INSERT INTO context_refs(scope,memory_id)
-			SELECT ?,id FROM memories WHERE project=? AND key=? ON CONFLICT DO NOTHING`, scope, ref.Project, ref.Key)
+			SELECT ?,id FROM active_memories WHERE project=? AND key=? ON CONFLICT DO NOTHING`, scope, ref.Project, ref.Key)
 		if err != nil {
 			return Context{}, err
 		}
@@ -162,7 +162,7 @@ func putContext(ctx context.Context, tx *sql.Tx, scope string, input WriteContex
 			return Context{}, err
 		} else if count == 0 {
 			var exists bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM memories WHERE project=? AND key=?)", ref.Project, ref.Key).Scan(&exists); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM active_memories WHERE project=? AND key=?)", ref.Project, ref.Key).Scan(&exists); err != nil {
 				return Context{}, err
 			}
 			if !exists {
@@ -180,7 +180,7 @@ func putContext(ctx context.Context, tx *sql.Tx, scope string, input WriteContex
 func invalidateContext(ctx context.Context, tx *sql.Tx, ref Ref) error {
 	_, err := tx.ExecContext(ctx, `UPDATE contexts SET valid=0,version=lower(hex(randomblob(16)))
 		WHERE project=? AND valid=1 AND EXISTS (
-			SELECT 1 FROM context_refs r JOIN memories m ON m.id=r.memory_id
+			SELECT 1 FROM context_refs r JOIN active_memories m ON m.id=r.memory_id
 			WHERE r.scope=contexts.project AND m.project=? AND m.key=?
 		)`, ref.Project, ref.Project, ref.Key)
 	return err
